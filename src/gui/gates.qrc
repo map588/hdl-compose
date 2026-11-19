@@ -1,0 +1,11 @@
+<RCC>
+  <qresource prefix="/gates">
+    <file alias="and.png">../../logic_gates/and.png</file>
+    <file alias="or.png">../../logic_gates/or.png</file>
+    <file alias="xor.png">../../logic_gates/xor.png</file>
+    <file alias="not.png">../../logic_gates/not.png</file>
+    <file alias="nand.png">../../logic_gates/nand.png</file>
+    <file alias="nor.png">../../logic_gates/nor.png</file>
+    <file alias="xnor.png">../../logic_gates/xnor.png</file>
+  </qresource>
+</RCC>

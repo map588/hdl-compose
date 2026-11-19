@@ -1253,6 +1253,8 @@ void GuiTests::logicMenuPlacesAGate() {
     QCOMPARE(blocks_on_canvas(), 1);
     QCOMPARE(g->state->instance_name(0), QStringLiteral("not_0"));
     QCOMPARE(g->state->instance_module(0), QStringLiteral("$not"));
+    // The block shows the operation, not the module name.
+    QCOMPARE(blocks().first()->moduleLabel(), QStringLiteral("NOT"));
     QCOMPARE(pinCount(blocks().first()), 2);
     QCOMPARE(g->state->validation_error_count(), 1);
 
@@ -1278,29 +1280,42 @@ void GuiTests::rightClickOnTheEmptyCanvasPlacesAGateAtThePointer() {
     QCOMPARE(g->state->instance_name(0), QStringLiteral("xor_vec_0"));
     QCOMPARE(g->state->instance_module(0), QStringLiteral("$xor_vec"));
     InstanceItem *block = blocks().first();
+    QCOMPARE(block->moduleLabel(), QStringLiteral("XOR (vector)"));
     QCOMPARE(block->pos().x() + block->width() / 2.0, column * kColumnPitch);
 }
 
-// The block of a gate shows the symbol of its operation. The symbols of two
-// operations are different, a vector gate has the symbol of its scalar gate,
-// and a module of the library has no symbol.
+// The block of a gate shows the image of its operation, in the light color
+// of the text of a block. The images of two operations are different, a
+// vector gate has the image of its scalar gate, and a module of the library
+// has no image.
 void GuiTests::eachGateHasASymbolOfItsOwn() {
-    const QRectF box(10, 20, 60, 40);
-    QList<QPainterPath> symbols;
+    QList<QImage> symbols;
     for (int i = 0; i < g->state->gate_count(); ++i) {
         const QString module = g->state->gate_name(i);
-        const QPainterPath symbol = gate_symbol(module, box);
-        QVERIFY2(!symbol.isEmpty(), qPrintable(module));
-        QVERIFY2(box.adjusted(-0.5, -0.5, 0.5, 0.5).contains(symbol.boundingRect()), qPrintable(module));
+        const QImage symbol = gate_symbol(module);
+        QVERIFY2(!symbol.isNull(), qPrintable(module));
         if (g->state->gate_is_vector(i)) {
-            QCOMPARE(symbol, gate_symbol(module.chopped(4), box));
-        } else {
-            QVERIFY2(!symbols.contains(symbol), qPrintable(module));
-            symbols << symbol;
+            QCOMPARE(symbol, gate_symbol(module.chopped(4)));
+            continue;
         }
+        QVERIFY2(!symbols.contains(symbol), qPrintable(module));
+        symbols << symbol;
+        // Each pixel of a line has the color, and the ground is clear.
+        int lines = 0;
+        for (int y = 0; y < symbol.height(); ++y) {
+            for (int x = 0; x < symbol.width(); ++x) {
+                const QColor pixel = symbol.pixelColor(x, y);
+                if (pixel.alpha() == 255) {
+                    QCOMPARE(pixel.rgb(), kGateSymbolColor.rgb());
+                    ++lines;
+                }
+            }
+        }
+        QVERIFY2(lines > 300, qPrintable(module));
+        QCOMPARE(symbol.pixelColor(2, 2).alpha(), 0);
     }
     QCOMPARE(symbols.size(), 7);
-    QVERIFY(gate_symbol(QStringLiteral("source"), box).isEmpty());
+    QVERIFY(gate_symbol(QStringLiteral("source")).isNull());
 }
 
 // A module lost a port while the design was closed. The connection to that

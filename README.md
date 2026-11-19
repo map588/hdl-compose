@@ -258,8 +258,10 @@ The window opens maximized with the canvas front and center.
   bit of two vectors; its generic `WIDTH` (default 8) gives the width. An
   entry of the menu puts the gate at the middle of the canvas. A right
   click on the empty canvas shows the same two groups and puts the gate at
-  the pointer. The block of a gate shows the symbol of its operation. A
-  gate needs no HDL source: the generated HDL has an assignment for it.
+  the pointer. The block of a gate shows the symbol and the name of its
+  operation; the images of the symbols are in `logic_gates/`, and the build
+  puts them into the program. A gate needs no HDL source: the generated
+  HDL has an assignment for it.
 - **Designs:** the list shows each `.hdlc` file in the folder of the open
   design, with the open design in bold. Click another design to open it;
   the GUI asks first when the open design has changes that are not saved.

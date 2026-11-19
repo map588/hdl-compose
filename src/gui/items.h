@@ -20,6 +20,7 @@
 #include <QGraphicsSceneHoverEvent>
 #include <QGraphicsSceneMouseEvent>
 #include <QHash>
+#include <QImage>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QMenu>
@@ -43,11 +44,13 @@
 
 namespace hdlc {
 
-// The symbol of a built-in gate (module name `$and`, `$nor_vec`, ...), in
-// the rectangle `box`: the usual shape of the operation, with a circle at
-// the output for an operation that inverts. An empty path for a module that
-// is not a gate.
-QPainterPath gate_symbol(const QString &module, const QRectF &box);
+// The symbol of a built-in gate (module name "$and", "$nor_vec", ...): the
+// image of its operation from the folder "logic_gates", in the color of
+// the text of a block. A vector gate has the symbol of its scalar gate. A
+// null image for a module that is not a gate.
+QImage gate_symbol(const QString &module);
+// The color of that symbol.
+inline const QColor kGateSymbolColor(232, 234, 238);
 
 class WireTool;
 class CanvasLayer;
@@ -574,6 +577,9 @@ class InstanceItem : public QGraphicsRectItem {
         setData(Qt::AccessibleTextRole, n);
     }
     void setModuleRef(const QString &m) { m_module = m; }
+    // The text for the module on the block: for a gate its operation, not
+    // the module name with the "$".
+    QString moduleLabel() const { return m_state->module_label(m_module); }
     int width() const { return m_width; }
 
     void setWireTool(WireTool *wt) {

@@ -7,6 +7,8 @@ fn main() {
     let builder = CxxQtBuilder::new()
         .qt_module("Widgets")
         .qt_module("Gui")
+        // The symbols of the logic gates, from the folder `logic_gates`.
+        .qrc("src/gui/gates.qrc")
         .file("src/gui/bridge.rs");
     // The tests of the C++ side: a QObject with the test functions (moc
     // reads the header) and the Qt Test module.

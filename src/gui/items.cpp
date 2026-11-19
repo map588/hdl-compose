@@ -514,7 +514,7 @@ void InstanceItem::layoutPins() {
             }
         }
     }
-    int header_w = hf.horizontalAdvance(QStringLiteral("%1 : %2").arg(m_name, m_module)) + 24;
+    int header_w = hf.horizontalAdvance(QStringLiteral("%1 : %2").arg(m_name, moduleLabel())) + 24;
     int needed = left_label_w + right_label_w + kPinShapeSize * 2 + kInstanceCenterPadding + kPinLabelHPadding * 2;
     needed = std::max(needed, header_w);
     // Cap below the column pitch — a wider body invades the wire gutters and
@@ -533,56 +533,35 @@ void InstanceItem::layoutPins() {
     setRect(0, 0, m_width, kInstanceHeaderHeight + body);
 }
 
-QPainterPath gate_symbol(const QString &module, const QRectF &box) {
-    QPainterPath path;
+QImage gate_symbol(const QString &module) {
     if (!module.startsWith(QLatin1Char('$'))) {
-        return path;
+        return QImage();
     }
     QString op = module.mid(1);
     if (op.endsWith(QStringLiteral("_vec"))) {
         op.chop(4);
     }
-    const bool inverts = op == QStringLiteral("not") || op == QStringLiteral("nand")
-                         || op == QStringLiteral("nor") || op == QStringLiteral("xnor");
-    // The circle of an inverted output takes the right-hand end of the box.
-    const qreal bubble = inverts ? box.height() * 0.2 : 0.0;
-    const qreal x0 = box.left(), x1 = box.right() - bubble;
-    const qreal y0 = box.top(), y1 = box.bottom(), ym = box.center().y();
-    const qreal w = x1 - x0, h = box.height();
-
-    if (op == QStringLiteral("not")) {
-        path.moveTo(x0, y0);
-        path.lineTo(x1, ym);
-        path.lineTo(x0, y1);
-        path.closeSubpath();
-    } else if (op == QStringLiteral("and") || op == QStringLiteral("nand")) {
-        // A flat back and a half circle at the front.
-        path.moveTo(x0, y0);
-        path.lineTo(x1 - h / 2.0, y0);
-        path.arcTo(QRectF(x1 - h, y0, h, h), 90, -180);
-        path.lineTo(x0, y1);
-        path.closeSubpath();
-    } else if (op == QStringLiteral("or") || op == QStringLiteral("nor") || op == QStringLiteral("xor")
-               || op == QStringLiteral("xnor")) {
-        // A curved back and a pointed front. XOR has a second curve behind
-        // the back.
-        const bool exclusive = op.startsWith(QLatin1Char('x'));
-        const qreal back = exclusive ? x0 + w * 0.15 : x0;
-        path.moveTo(back, y0);
-        path.quadTo(back + w * 0.55, y0, x1, ym);
-        path.quadTo(back + w * 0.55, y1, back, y1);
-        path.quadTo(back + w * 0.25, ym, back, y0);
-        if (exclusive) {
-            path.moveTo(x0, y0);
-            path.quadTo(x0 + w * 0.25, ym, x0, y1);
-        }
-    } else {
-        return path;
+    // One image for each operation: the paint of a block asks each time.
+    static QHash<QString, QImage> symbols;
+    auto found = symbols.constFind(op);
+    if (found != symbols.constEnd()) {
+        return found.value();
     }
-    if (inverts) {
-        path.addEllipse(QPointF(x1 + bubble / 2.0, ym), bubble / 2.0, bubble / 2.0);
+    QImage symbol(QStringLiteral(":/gates/%1.png").arg(op));
+    if (!symbol.isNull()) {
+        // The files have black lines on a transparent ground, and a block
+        // is dark. Keep the shape (the alpha) and give it the light color.
+        symbol = symbol.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        QPainter tint(&symbol);
+        tint.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        tint.fillRect(symbol.rect(), kGateSymbolColor);
+        tint.end();
+        // A block shows the symbol much smaller than the file. One smooth
+        // reduction here gives clean lines; the paint then scales little.
+        symbol = symbol.scaledToWidth(192, Qt::SmoothTransformation);
     }
-    return path;
+    symbols.insert(op, symbol);
+    return symbol;
 }
 
 void InstanceItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *) {
@@ -640,19 +619,20 @@ void InstanceItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opti
     painter->setPen(QColor(150, 154, 162));
     painter->drawText(QRectF(r.left() + 12, r.top() + 30, r.width() - 24, 16),
                       Qt::AlignLeft | Qt::AlignVCenter,
-                      painter->fontMetrics().elidedText(m_module, Qt::ElideRight, static_cast<int>(r.width()) - 24));
+                      painter->fontMetrics().elidedText(moduleLabel(), Qt::ElideRight, static_cast<int>(r.width()) - 24));
 
     // A built-in gate shows the symbol of its operation in the middle of
     // the body, between the labels of its pins.
-    if (m_module.startsWith(QLatin1Char('$'))) {
+    if (const QImage symbol = gate_symbol(m_module); !symbol.isNull()) {
         const QRectF body(r.left(), r.top() + kInstanceHeaderHeight, r.width(), r.height() - kInstanceHeaderHeight);
-        const qreal symbol_h = body.height() - 10;
-        const qreal symbol_w = symbol_h * 1.5;
-        const QRectF box(body.center().x() - symbol_w / 2.0, body.center().y() - symbol_h / 2.0, symbol_w,
-                         symbol_h);
-        painter->setPen(QPen(QColor(232, 234, 238), 1.6));
-        painter->setBrush(QColor(58, 63, 72));
-        painter->drawPath(gate_symbol(m_module, box));
+        // The drawing is in the middle band of the square image.
+        const QRectF source(0, symbol.height() * 0.19, symbol.width(), symbol.height() * 0.62);
+        const qreal symbol_h = body.height() - 6;
+        const qreal symbol_w = symbol_h * source.width() / source.height();
+        painter->setRenderHint(QPainter::SmoothPixmapTransform);
+        painter->drawImage(QRectF(body.center().x() - symbol_w / 2.0, body.center().y() - symbol_h / 2.0,
+                                  symbol_w, symbol_h),
+                           symbol, source);
     }
 
     // Locked blocks: padlock in the header's top-right corner.

@@ -447,6 +447,12 @@ pub mod qobject {
         #[qinvokable]
         fn gate_label(self: &AppState, index: i32) -> QString;
 
+        /// The text for the module of an instance on its block: the name
+        /// of the module, or for a built-in gate its operation (`AND`,
+        /// `AND (vector)`).
+        #[qinvokable]
+        fn module_label(self: &AppState, module: &QString) -> QString;
+
         /// True for a gate of the menu "Vector Logic", false for a gate of
         /// the menu "Basic Logic".
         #[qinvokable]
@@ -3819,6 +3825,14 @@ impl qobject::AppState {
             .unwrap_or_default()
     }
 
+    pub fn module_label(&self, module: &QString) -> QString {
+        match crate::gates::Gate::of(&module.to_string()) {
+            Some(gate) if gate.vector => QString::from(&format!("{} (vector)", gate.label())),
+            Some(gate) => QString::from(&gate.label()),
+            None => module.clone(),
+        }
+    }
+
     pub fn gate_is_vector(&self, index: i32) -> bool {
         Self::gate(index).is_some_and(|gate| gate.vector)
     }
@@ -6122,6 +6136,12 @@ mod tests {
         assert_eq!(state.gate_name(7).to_string(), "$and_vec");
         assert_eq!(state.gate_label(7).to_string(), "AND");
         assert!(state.gate_is_vector(7));
+        assert_eq!(state.module_label(&q("$and")).to_string(), "AND");
+        assert_eq!(
+            state.module_label(&q("$and_vec")).to_string(),
+            "AND (vector)"
+        );
+        assert_eq!(state.module_label(&q("sink")).to_string(), "sink");
 
         for (name, module) in [
             ("u_a", "source"),
