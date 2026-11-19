@@ -215,6 +215,11 @@ the tools to work. Add `<name>.toolchain.json` next to `<name>.hdlc`:
 
 Each key is optional. Paths are relative to the folder of the design.
 
+A tool run reads only the library sources that the design uses: the source
+of the module of each instance, the sources of the modules that those
+instantiate, and what the other modules in the same files instantiate. A
+library source that the design does not use stays out of the run.
+
 - `vhdl_libraries`: sources analyzed into a named library (`--work=<name>`),
   for packages and vendor stubs.
 - `extra_sources`: files the tools need that the schematic does not reference

@@ -278,24 +278,7 @@ impl ToolchainConfig {
         library: &[ModuleDef],
     ) -> Result<ToolchainConfig, String> {
         let mut config = Self::load_for(project_path)?;
-
-        // The modules in use: those of the instances, and those that they
-        // instantiate.
-        let by_name: HashMap<&str, &ModuleDef> =
-            library.iter().map(|m| (m.name.as_str(), m)).collect();
-        let mut used: std::collections::HashSet<&str> = std::collections::HashSet::new();
-        let mut pending: Vec<&str> = schematic
-            .instances
-            .iter()
-            .map(|instance| instance.module_ref.as_str())
-            .collect();
-        while let Some(name) = pending.pop() {
-            if used.insert(name)
-                && let Some(module) = by_name.get(name)
-            {
-                pending.extend(module.dependencies.iter().map(String::as_str));
-            }
-        }
+        let used = used_modules(schematic, library);
 
         let dir = match project_path.parent() {
             Some(dir) if !dir.as_os_str().is_empty() => dir,
@@ -309,7 +292,9 @@ impl ToolchainConfig {
         };
         for design in crate::designs::folder_designs(dir) {
             if design.path.file_name() != project_path.file_name()
-                && used.contains(design.top_name.as_str())
+                && used
+                    .iter()
+                    .any(|m| m.name.eq_ignore_ascii_case(&design.top_name))
             {
                 config.add_sources(Self::load_for(&design.path)?);
             }
@@ -408,8 +393,9 @@ pub struct StagedBuild {
     /// their output files to it.
     pub dir: PathBuf,
     /// Filenames (relative to `dir`) in analysis order: config extra sources,
-    /// then library sources with dependencies first, then generated group
-    /// files, then the top file.
+    /// then the library sources that the design uses (see `used_modules`)
+    /// with dependencies first, then generated group files, then the top
+    /// file.
     pub sources: Vec<String>,
     /// Named-library prelude: (library name, staged filenames), analyzed
     /// before `sources` (ghdl `--work=<name>`).
@@ -488,6 +474,48 @@ pub fn dependency_ordered_sources(library: &[ModuleDef]) -> Vec<PathBuf> {
     }
     files.reverse();
     files
+}
+
+/// The modules of the library that the design uses, in the order of the
+/// library: the modules of its instances, the modules that those
+/// instantiate, and each module in the source file of one of them. A tool
+/// reads a source file as a whole, so it needs what each module of the
+/// file instantiates.
+///
+/// A VHDL name has no letter case. Thus a name is a use of the module with
+/// that name in any letter case.
+fn used_modules<'a>(schematic: &Schematic, library: &'a [ModuleDef]) -> Vec<&'a ModuleDef> {
+    let by_name: HashMap<String, usize> = library
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.name.to_ascii_lowercase(), i))
+        .collect();
+    let mut used = vec![false; library.len()];
+    let mut pending: Vec<usize> = schematic
+        .instances
+        .iter()
+        .filter_map(|instance| by_name.get(&instance.module_ref.to_ascii_lowercase()))
+        .copied()
+        .collect();
+    while let Some(i) = pending.pop() {
+        if std::mem::replace(&mut used[i], true) {
+            continue;
+        }
+        let module = &library[i];
+        pending.extend(
+            module
+                .dependencies
+                .iter()
+                .filter_map(|d| by_name.get(&d.to_ascii_lowercase())),
+        );
+        pending
+            .extend((0..library.len()).filter(|&j| library[j].source_path == module.source_path));
+    }
+    library
+        .iter()
+        .zip(used)
+        .filter_map(|(module, used)| used.then_some(module))
+        .collect()
 }
 
 /// The file that marks a directory as a build directory that hdlc made.
@@ -588,8 +616,15 @@ pub fn stage(
         .iter()
         .map(|e| plain(&from_project(e)))
         .collect();
+    // A source of a module that the design does not use stays out: an
+    // error in it, or a file that it needs and that is not in the library,
+    // must not fail the tool run of this design.
+    let used: Vec<&Path> = used_modules(schematic, library)
+        .iter()
+        .map(|m| m.source_path.as_path())
+        .collect();
     for src in dependency_ordered_sources(library) {
-        if excluded.contains(&plain(&src)) {
+        if !used.contains(&src.as_path()) || excluded.contains(&plain(&src)) {
             continue;
         }
         sources.push(copy_in(&src)?);
@@ -2672,7 +2707,9 @@ mod config_tests {
             std::fs::write(tmp.join(f), "-- test").unwrap();
         }
 
-        let schematic = Schematic::new("top", Language::Vhdl);
+        let mut schematic = Schematic::new("top", Language::Vhdl);
+        schematic.add_instance("u_a".to_string(), "mod_a").unwrap();
+        schematic.add_instance("u_v".to_string(), "vendor").unwrap();
         // `load_project` gives each library path with the project directory.
         let library = vec![
             ModuleDef {
@@ -2909,15 +2946,91 @@ mod config_tests {
         let config: ToolchainConfig =
             serde_json::from_str(r#"{"exclude_sources": ["rtl/vendor.v"]}"#).unwrap();
 
+        let mut schematic = Schematic::new("top", Language::Vhdl);
+        schematic.add_instance("u_a".to_string(), "mod_a").unwrap();
+        schematic.add_instance("u_v".to_string(), "vendor").unwrap();
+        let staged = stage(&schematic, &library, &design, &config, project_dir).unwrap();
+        assert_eq!(staged.sources, vec!["mod_a.vhd", "top.vhd"]);
+    }
+
+    /// A library with these modules. `used` and `neighbor` are in one file.
+    fn library_with_modules_out_of_use(dir: &Path) -> Vec<ModuleDef> {
+        let module = |name: &str, file: &str, dependencies: &[&str]| ModuleDef {
+            name: name.into(),
+            generics: vec![],
+            ports: vec![],
+            source_path: dir.join(file),
+            source_hash: 0,
+            dependencies: dependencies.iter().map(|d| d.to_string()).collect(),
+        };
+        let library = vec![
+            module("used", "used.vhd", &["dep"]),
+            module("dep", "dep.vhd", &["deep"]),
+            module("deep", "deep.vhd", &[]),
+            module("neighbor", "used.vhd", &["pair"]),
+            module("pair", "pair.vhd", &[]),
+            module("unused", "unused.vhd", &["unused_dep", "dep"]),
+            module("unused_dep", "unused_dep.vhd", &[]),
+        ];
+        for module in &library {
+            std::fs::write(&module.source_path, "-- test").unwrap();
+        }
+        library
+    }
+
+    /// Regression: a tool run read each source of the library. A source
+    /// that the design does not use, and that has an error or needs a file
+    /// that is not in the library, made `hdlc check` fail.
+    ///
+    /// The design has an instance of `used` and a gate. The tools read the
+    /// source of `used`, the sources that it instantiates (`dep`, then
+    /// `deep`), and the source of `pair`: `neighbor` needs it and is in the
+    /// file of `used`, which the tools read as a whole.
+    #[test]
+    fn stage_takes_only_the_sources_that_the_design_uses() {
+        let project = tempfile::tempdir().unwrap();
+        let library = library_with_modules_out_of_use(project.path());
+        let mut schematic = Schematic::new("top", Language::Vhdl);
+        schematic.add_instance("u0".to_string(), "used").unwrap();
+        schematic.add_instance("g0".to_string(), "$and").unwrap();
+        let design = GeneratedDesign {
+            files: vec![],
+            top_filename: "top.vhd".into(),
+            top_code: "-- top".into(),
+        };
+
         let staged = stage(
-            &Schematic::new("top", Language::Vhdl),
+            &schematic,
             &library,
             &design,
-            &config,
-            project_dir,
+            &ToolchainConfig::default(),
+            project.path(),
         )
         .unwrap();
-        assert_eq!(staged.sources, vec!["mod_a.vhd", "top.vhd"]);
+
+        assert_eq!(
+            staged.sources,
+            vec!["deep.vhd", "pair.vhd", "dep.vhd", "used.vhd", "top.vhd"]
+        );
+        assert!(!staged.dir.join("unused.vhd").exists());
+    }
+
+    /// A VHDL name has no letter case: `u : entity work.DEP` uses the
+    /// entity `dep`.
+    #[test]
+    fn a_name_in_another_letter_case_is_a_use_of_the_module() {
+        let project = tempfile::tempdir().unwrap();
+        let mut library = library_with_modules_out_of_use(project.path());
+        library[0].dependencies = vec!["DEP".to_string()];
+        let mut schematic = Schematic::new("top", Language::Vhdl);
+        schematic.add_instance("u0".to_string(), "used").unwrap();
+
+        let names: Vec<&str> = used_modules(&schematic, &library)
+            .iter()
+            .map(|m| m.name.as_str())
+            .collect();
+
+        assert_eq!(names, ["used", "dep", "deep", "neighbor", "pair"]);
     }
 
     /// A project directory with one generated file, staged with no config.

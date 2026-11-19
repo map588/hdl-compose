@@ -218,8 +218,8 @@ CLI (`main.rs`), the commands of `hdlc`: `parse`, `new`, `validate`,
 - **HDL sources:** `vhdl::parse_vhdl` and `verilog::parse_verilog` read the
   source file [`vhdl.rs`, `verilog.rs`].
 - **Build directory:** `toolchain::stage` deletes and makes `build/<top>`,
-  copies the library sources into it, and writes the generated files and
-  `clocks.sdc` [`toolchain.rs:stage`, `toolchain.rs:reset_build_dir`,
+  copies the library sources that the design uses into it, and writes the
+  generated files and `clocks.sdc` [`toolchain.rs:stage`, `toolchain.rs:reset_build_dir`,
   `toolchain.rs:write_clocks`].
 - **External commands:** `run_stages` starts each tool with
   `std::process::Command`, prints the command line, and adds it and its exit

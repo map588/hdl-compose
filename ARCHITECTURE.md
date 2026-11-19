@@ -431,8 +431,9 @@ because the history is final only when the method returns.
 A tool command (`check`, `synth`, `sim`, `build`, `flash`) has three steps:
 
 1. **Stage.** `toolchain::stage` generates the HDL and puts it, with the
-   library sources, into `build/<top>/` next to the design. `hdlc` deletes
-   that directory only when it made it (marker file `.hdlc-build`).
+   library sources that the design uses (`toolchain.rs:used_modules`), into
+   `build/<top>/` next to the design. `hdlc` deletes that directory only
+   when it made it (marker file `.hdlc-build`).
 2. **Step table.** A pure function makes the list of commands for the
    language and the board (`check_stages`, `synth_stages`, `build_stages`,
    `netlist_stages`). A stage can have more than one variant, for a fallback
