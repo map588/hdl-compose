@@ -37,6 +37,7 @@
 #include <QLineF>
 #include <QListView>
 #include <QListWidget>
+#include <QComboBox>
 #include <QMainWindow>
 #include <QMenu>
 #include <QMessageBox>
@@ -53,6 +54,8 @@
 QMainWindow *hdlc_test_new_window();
 void hdlc_test_open_project(QMainWindow *window, const QString &path);
 void hdlc_test_keep_settings_in(const QString &dir);
+QStringList hdlc_test_editor_launch(const QString &command, const QString &terminal,
+                                   const QString &source_path);
 
 using namespace hdlc;
 
@@ -1358,6 +1361,98 @@ void GuiTests::contextMenuRemovesAConnectionToAPortThatIsGone() {
     QContextMenuEvent again(QContextMenuEvent::Mouse, at, g->view->viewport()->mapToGlobal(at));
     QApplication::sendEvent(g->view->viewport(), &again);
     QCOMPARE(other, 1);
+}
+
+// Goto Source starts the editor command of the settings. The terminal is a
+// setting of its own: with no terminal the command runs alone, with the
+// command of a terminal it is the argument of that command, and iTerm2 and
+// Terminal (macOS) get it as text through AppleScript. The path is one word
+// for the shell in each case.
+void GuiTests::editorCommandRunsInTheTerminalOfTheSettings() {
+    const QString path = QStringLiteral("/tmp/a dir/it's.vhd");
+    const QString quoted = QStringLiteral("'/tmp/a dir/it'\\''s.vhd'");
+    QString shell = qEnvironmentVariable("SHELL");
+    if (shell.isEmpty())
+        shell = QStringLiteral("/bin/sh");
+    const QStringList in_shell{shell, QStringLiteral("-l"), QStringLiteral("-c")};
+
+    QCOMPARE(hdlc_test_editor_launch(QStringLiteral("zed {file}"), QString(), path),
+             in_shell + QStringList{QStringLiteral("zed ") + quoted});
+    // The path goes to the end of a command with no {file}.
+    QCOMPARE(hdlc_test_editor_launch(QStringLiteral("nvim"), QStringLiteral("kitty -e"), path),
+             in_shell + QStringList{QStringLiteral("kitty -e nvim ") + quoted});
+
+#ifdef Q_OS_MACOS
+    const QStringList iterm =
+        hdlc_test_editor_launch(QStringLiteral("nvim {file}"), QStringLiteral("iTerm2"), path);
+    QCOMPARE(iterm.size(), 4);
+    QCOMPARE(iterm.at(0), QStringLiteral("/usr/bin/osascript"));
+    QCOMPARE(iterm.at(1), QStringLiteral("-e"));
+    QVERIFY(iterm.at(2).contains(QStringLiteral("tell application \"iTerm\"")));
+    QVERIFY(iterm.at(2).contains(QStringLiteral("write text (item 1 of argv)")));
+    // The window of the terminal closes when the editor ends with no error.
+    QCOMPARE(iterm.at(3), QStringLiteral("nvim ") + quoted + QStringLiteral(" && exit"));
+
+    const QStringList terminal =
+        hdlc_test_editor_launch(QStringLiteral("nvim {file}"), QStringLiteral("Terminal"), path);
+    QCOMPARE(terminal.size(), 4);
+    QVERIFY(terminal.at(2).contains(QStringLiteral("tell application \"Terminal\"")));
+    QVERIFY(terminal.at(2).contains(QStringLiteral("do script (item 1 of argv)")));
+    QCOMPARE(terminal.at(3), iterm.at(3));
+#endif
+}
+
+// The Preferences dialog has one field for the editor command and one for
+// the terminal, and stores each in a key of its own.
+void GuiTests::preferencesKeepTheTerminalApartFromTheEditorCommand() {
+    QAction *preferences = nullptr;
+    for (QAction *a : g->window->findChildren<QAction *>()) {
+        if (a->text().remove(QLatin1Char('&')) == QStringLiteral("Preferences..."))
+            preferences = a;
+    }
+    QVERIFY(preferences);
+
+    int answered = 0;
+    answerNext(
+        [](QWidget *open) {
+            auto *command = open->findChild<QLineEdit *>(QStringLiteral("editor_command_edit"));
+            auto *terminal = open->findChild<QComboBox *>(QStringLiteral("editor_terminal_combo"));
+            auto *dialog = qobject_cast<QDialog *>(open);
+            if (!command || !terminal || !dialog)
+                return false;
+            command->setText(QStringLiteral("nvim {file}"));
+            terminal->setCurrentText(QStringLiteral("kitty -e"));
+            dialog->accept();
+            return true;
+        },
+        &answered);
+    preferences->trigger();
+    QCOMPARE(answered, 1);
+
+    const QString org = QStringLiteral("hdl-compose");
+    {
+        const QSettings stored(QSettings::IniFormat, QSettings::UserScope, org, org);
+        QCOMPARE(stored.value(QStringLiteral("editor_command")).toString(), QStringLiteral("nvim {file}"));
+        QCOMPARE(stored.value(QStringLiteral("editor_terminal")).toString(), QStringLiteral("kitty -e"));
+    }
+
+    // The dialog shows the stored values the next time.
+    answerNext(
+        [](QWidget *open) {
+            auto *command = open->findChild<QLineEdit *>(QStringLiteral("editor_command_edit"));
+            auto *terminal = open->findChild<QComboBox *>(QStringLiteral("editor_terminal_combo"));
+            auto *dialog = qobject_cast<QDialog *>(open);
+            if (!command || !terminal || !dialog)
+                return false;
+            if (command->text() != QStringLiteral("nvim {file}") ||
+                terminal->currentText() != QStringLiteral("kitty -e"))
+                return false;
+            dialog->reject();
+            return true;
+        },
+        &answered);
+    preferences->trigger();
+    QCOMPARE(answered, 2);
 }
 
 extern "C" int run_gui_tests() {

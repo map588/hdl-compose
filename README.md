@@ -346,7 +346,11 @@ The window opens maximized with the canvas front and center.
 - **Goto Source** (right-click an instance) opens the module's source file
   with a command you configure in Preferences. The command runs through your
   shell exactly as typed in a terminal; `{file}` is replaced with the source
-  path. Examples: `code -g {file}`, `zed {file}`, `kitty -e nvim {file}`.
+  path. Examples: `code -g {file}`, `zed {file}`, `nvim {file}`. An editor
+  that needs a terminal (nvim, vim) also needs the setting "Editor terminal":
+  `iTerm2` or `Terminal` on macOS, or the command of a terminal that runs its
+  arguments, such as `kitty -e`. Leave it empty for an editor with a window
+  of its own.
 
 ## Top-level mini-editor
 

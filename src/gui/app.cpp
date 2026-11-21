@@ -421,52 +421,139 @@ static QString sh_quote(const QString &s) {
     return QStringLiteral("'") + escaped + QStringLiteral("'");
 }
 
-// Open a source file in the user-configured editor. One command template,
-// run through the user's login shell exactly as if typed in a terminal:
-// {file} is replaced with the shell-quoted absolute path (appended when the
-// placeholder is absent). TUI editors bring their own terminal in the
-// command itself, e.g. "kitty -e nvim {file}" — no AppleScript, no
-// per-terminal dialects, works the same for every user and platform.
+// The process that opens a source file for Goto Source.
+struct EditorLaunch {
+    QString program;
+    QStringList args;
+    // The command line of the editor, for a message.
+    QString line;
+    // True for AppleScript: the process ends at once, and its exit status
+    // says if the terminal took the command.
+    bool reports_failure = false;
+};
+
+// Make the process for the editor command and the terminal of the settings.
+//
+// The command is a command template for the shell: {file} is the
+// shell-quoted absolute path, which goes to the end of a command with no
+// {file}.
+//
+// The terminal is empty for an editor with a window of its own. For an
+// editor that needs a terminal (nvim, vim) it is one of:
+// - "iTerm2" or "Terminal" (macOS). These applications take no command on a
+//   command line. AppleScript opens a window and types the command into its
+//   shell. The command is an argument of the script, not a part of its text,
+//   so it needs no AppleScript quoting.
+// - The command of a terminal that runs its arguments, e.g. "kitty -e".
+EditorLaunch editor_launch(const QString &command, const QString &terminal, const QString &source_path) {
+    EditorLaunch launch;
+    const QString quoted = sh_quote(QFileInfo(source_path).absoluteFilePath());
+    launch.line = command;
+    if (launch.line.contains(QStringLiteral("{file}"))) {
+        launch.line.replace(QStringLiteral("{file}"), quoted);
+    } else {
+        launch.line += QChar(' ');
+        launch.line += quoted;
+    }
+
+#ifdef Q_OS_MACOS
+    QString script;
+    if (terminal.compare(QStringLiteral("iTerm2"), Qt::CaseInsensitive) == 0 ||
+        terminal.compare(QStringLiteral("iTerm"), Qt::CaseInsensitive) == 0) {
+        script = QStringLiteral("on run argv\n"
+                                "tell application \"iTerm\"\n"
+                                "activate\n"
+                                "set editor_window to (create window with default profile)\n"
+                                "tell current session of editor_window to write text (item 1 of argv)\n"
+                                "end tell\n"
+                                "end run");
+    } else if (terminal.compare(QStringLiteral("Terminal"), Qt::CaseInsensitive) == 0) {
+        script = QStringLiteral("on run argv\n"
+                                "tell application \"Terminal\"\n"
+                                "activate\n"
+                                "do script (item 1 of argv)\n"
+                                "end tell\n"
+                                "end run");
+    }
+    if (!script.isEmpty()) {
+        launch.program = QStringLiteral("/usr/bin/osascript");
+        // "&& exit" ends the shell of the new window when the editor ends
+        // with no error, so that the window can close.
+        launch.args = {QStringLiteral("-e"), script, launch.line + QStringLiteral(" && exit")};
+        launch.reports_failure = true;
+        return launch;
+    }
+#endif
+
+    if (!terminal.isEmpty()) {
+        launch.line = terminal + QChar(' ') + launch.line;
+    }
+#ifdef Q_OS_WIN
+    launch.program = QStringLiteral("cmd");
+    launch.args = {QStringLiteral("/C"), launch.line};
+#else
+    // Login shell so the user's PATH applies even when the app was launched
+    // from Finder/desktop rather than a terminal.
+    launch.program = qEnvironmentVariable("SHELL");
+    if (launch.program.isEmpty())
+        launch.program = QStringLiteral("/bin/sh");
+    launch.args = {QStringLiteral("-l"), QStringLiteral("-c"), launch.line};
+#endif
+    return launch;
+}
+
+// Open a source file in the editor of the settings (see editor_launch).
 void launch_goto_source(QWidget *parent, const QString &source_path) {
     if (source_path.isEmpty()) {
         QMessageBox::information(parent, QStringLiteral("Goto Source"), QStringLiteral("Source path unavailable."));
         return;
     }
     AppSettings settings;
-    QString cmd = settings.value(QStringLiteral("editor_command")).toString().trimmed();
+    const QString cmd = settings.value(QStringLiteral("editor_command")).toString().trimmed();
     if (cmd.isEmpty()) {
         QMessageBox::information(
             parent, QStringLiteral("Goto Source"),
-            QStringLiteral("No external editor configured. Set one in File \u2192 Preferences.\n\n"
+            QStringLiteral("No external editor configured. Set one in File → Preferences.\n\n"
                            "The command runs through your shell; {file} is the source path.\n"
-                           "Examples:  code -g {file}   \u00b7   zed {file}   \u00b7   kitty -e nvim {file}"));
+                           "Examples:  code -g {file}   ·   zed {file}   ·   nvim {file}\n"
+                           "An editor that needs a terminal also needs the terminal setting."));
         return;
     }
+    const QString terminal = settings.value(QStringLiteral("editor_terminal")).toString().trimmed();
+    const EditorLaunch launch = editor_launch(cmd, terminal, source_path);
 
-    const QString quoted = sh_quote(QFileInfo(source_path).absoluteFilePath());
-    QString line = cmd;
-    if (line.contains(QStringLiteral("{file}"))) {
-        line.replace(QStringLiteral("{file}"), quoted);
-    } else {
-        line += QChar(' ');
-        line += quoted;
+    if (!launch.reports_failure) {
+        if (!QProcess::startDetached(launch.program, launch.args)) {
+            QMessageBox::warning(parent, QStringLiteral("Goto Source"),
+                                 QStringLiteral("Failed to launch: %1").arg(launch.line));
+        }
+        return;
     }
-
-#ifdef Q_OS_WIN
-    const QString shell = QStringLiteral("cmd");
-    const QStringList args{QStringLiteral("/C"), line};
-#else
-    // Login shell so the user's PATH applies even when the app was launched
-    // from Finder/desktop rather than a terminal.
-    QString shell = qEnvironmentVariable("SHELL");
-    if (shell.isEmpty())
-        shell = QStringLiteral("/bin/sh");
-    const QStringList args{QStringLiteral("-l"), QStringLiteral("-c"), line};
-#endif
-    if (!QProcess::startDetached(shell, args)) {
+    // The script ends when the terminal has the command. The window does
+    // not wait for it: the first run can show a permission question of
+    // macOS. A failure comes back as an exit status with a message.
+    auto *process = new QProcess(parent);
+    const auto failed = [parent, process, terminal, line = launch.line](const QString &reason) {
         QMessageBox::warning(parent, QStringLiteral("Goto Source"),
-                             QStringLiteral("Failed to launch: %1").arg(line));
-    }
+                             QStringLiteral("Failed to launch %1 in %2:\n%3").arg(line, terminal, reason));
+        process->deleteLater();
+    };
+    QObject::connect(process, &QProcess::errorOccurred, parent, [process, failed](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            failed(process->errorString());
+    });
+    QObject::connect(process, &QProcess::finished, parent,
+                     [process, failed](int exit_code, QProcess::ExitStatus status) {
+                         if (status == QProcess::NormalExit && exit_code == 0) {
+                             process->deleteLater();
+                             return;
+                         }
+                         QString reason = QString::fromLocal8Bit(process->readAllStandardError()).trimmed();
+                         if (reason.isEmpty())
+                             reason = QStringLiteral("exit code %1").arg(exit_code);
+                         failed(reason);
+                     });
+    process->start(launch.program, launch.args);
 }
 
 bool prompt_new_project(QWidget *parent, QString &out_name, int &out_lang) {
@@ -513,11 +600,30 @@ void prompt_preferences(QWidget *parent) {
 
     auto *editor_edit = new QLineEdit(&dlg);
     editor_edit->setText(settings.value(QStringLiteral("editor_command"), QString()).toString());
-    editor_edit->setPlaceholderText(QStringLiteral("code -g {file}  ·  zed {file}  ·  kitty -e nvim {file}"));
+    editor_edit->setObjectName(QStringLiteral("editor_command_edit"));
+    editor_edit->setPlaceholderText(QStringLiteral("code -g {file}  ·  zed {file}  ·  nvim {file}"));
     editor_edit->setToolTip(QStringLiteral(
         "Runs through your shell exactly as typed in a terminal. {file} is replaced "
-        "with the source path (appended if omitted). Terminal editors bring their own "
-        "terminal, e.g. \"alacritty -e nvim {file}\" or \"wezterm start -- nvim {file}\"."));
+        "with the source path (appended if omitted). For an editor that needs a terminal "
+        "(nvim, vim), give the terminal in the field below."));
+
+    // The terminal for an editor that has no window of its own. Empty for
+    // an editor with a window.
+    auto *terminal_combo = new QComboBox(&dlg);
+    terminal_combo->setObjectName(QStringLiteral("editor_terminal_combo"));
+    terminal_combo->setEditable(true);
+    terminal_combo->addItem(QString());
+#ifdef Q_OS_MACOS
+    terminal_combo->addItems({QStringLiteral("iTerm2"), QStringLiteral("Terminal")});
+#endif
+    terminal_combo->addItems(
+        {QStringLiteral("kitty -e"), QStringLiteral("alacritty -e"), QStringLiteral("wezterm start --")});
+    terminal_combo->setCurrentText(settings.value(QStringLiteral("editor_terminal"), QString()).toString());
+    terminal_combo->lineEdit()->setPlaceholderText(QStringLiteral("none: the editor has a window of its own"));
+    terminal_combo->setToolTip(QStringLiteral(
+        "The terminal that runs the editor command. Leave it empty for an editor with a window "
+        "of its own. Choose a terminal from the list, or type the command of a terminal that "
+        "runs its arguments, e.g. \"kitty -e\"."));
 
     auto *default_dir_edit = new QLineEdit(&dlg);
     default_dir_edit->setText(settings.value(QStringLiteral("default_open_dir"), QString()).toString());
@@ -539,6 +645,7 @@ void prompt_preferences(QWidget *parent) {
 
     auto *form = new QFormLayout;
     form->addRow(QStringLiteral("&External editor command:"), editor_edit);
+    form->addRow(QStringLiteral("Editor &terminal:"), terminal_combo);
     form->addRow(QStringLiteral("&Default open directory:"), dir_row);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
@@ -551,6 +658,7 @@ void prompt_preferences(QWidget *parent) {
 
     if (dlg.exec() == QDialog::Accepted) {
         settings.setValue(QStringLiteral("editor_command"), editor_edit->text());
+        settings.setValue(QStringLiteral("editor_terminal"), terminal_combo->currentText().trimmed());
         settings.setValue(QStringLiteral("default_open_dir"), default_dir_edit->text().trimmed());
     }
 }
@@ -2400,6 +2508,13 @@ void hdlc_test_open_project(QMainWindow *window, const QString &path) {
 
 void hdlc_test_keep_settings_in(const QString &dir) {
     keep_settings_in(dir);
+}
+
+// The program and the arguments of the process that Goto Source starts.
+QStringList hdlc_test_editor_launch(const QString &command, const QString &terminal,
+                                   const QString &source_path) {
+    const EditorLaunch launch = editor_launch(command, terminal, source_path);
+    return QStringList{launch.program} + launch.args;
 }
 #endif
 

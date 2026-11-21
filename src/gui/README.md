@@ -330,9 +330,10 @@ C++ classes:
   `bridge.rs:rebuild_view`].
 - `app.cpp` starts processes with `QProcess`: the `hdlc` binary itself for
   the tool commands (path from `QCoreApplication::applicationFilePath`), and
-  the editor command of the user for "go to source".
+  the editor command of the user for "go to source", alone or in the
+  terminal of the settings [`app.cpp:editor_launch`].
 - `app.cpp` keeps settings with `QSettings`: `recent_projects`,
-  `default_open_dir`, `editor_command`, `window/geometry`,
+  `default_open_dir`, `editor_command`, `editor_terminal`, `window/geometry`,
   `window/splitter`, `window/editor_visible`. It reads, and removes at the
   next Select Board, the key `toolchain/board/<design path>` of an earlier
   version; the board is now in `<design>.toolchain.json`

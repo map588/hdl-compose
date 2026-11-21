@@ -41,4 +41,6 @@ class GuiTests : public QObject {
     void logicMenuPlacesAGate();
     void rightClickOnTheEmptyCanvasPlacesAGateAtThePointer();
     void eachGateHasASymbolOfItsOwn();
+    void editorCommandRunsInTheTerminalOfTheSettings();
+    void preferencesKeepTheTerminalApartFromTheEditorCommand();
 };
