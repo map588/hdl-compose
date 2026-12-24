@@ -670,15 +670,22 @@ void InstanceItem::paint(QPainter *painter, const QStyleOptionGraphicsItem *opti
 // WireTool, CanvasView, CanvasLayer all live in canvas.h / canvas.cpp.
 
 PortPinItem::~PortPinItem() {
+    detachWireTool();
+}
+
+void PortPinItem::detachWireTool() {
     if (m_wire_tool) {
         m_wire_tool->notifyPinDestroyed(this);
+        m_wire_tool = nullptr;
     }
 }
 
 void PortPinItem::flashRed(int ms) {
     m_flash = true;
     update();
-    QTimer::singleShot(ms, [this]() {
+    // The pin can go away before the flash ends.
+    m_flash_guard = std::make_unique<QObject>();
+    QTimer::singleShot(ms, m_flash_guard.get(), [this]() {
         m_flash = false;
         update();
     });

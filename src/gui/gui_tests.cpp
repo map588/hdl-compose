@@ -1681,6 +1681,45 @@ void GuiTests::toolThatDoesNotStartLeavesTheMenuOn() {
     QVERIFY(!button(QStringLiteral("Cancel"))->isEnabled());
 }
 
+// --- The life of a pin -------------------------------------------------------
+
+// A refused connection shows its pin in red for 500 ms. A connection makes
+// the pins of the block again, and the timer then used a deleted pin. The
+// error shows with a memory checker (valgrind, AddressSanitizer).
+void GuiTests::pinThatGoesAwayStopsItsRedFlash() {
+    QVERIFY(g->view->placeModule(QStringLiteral("sink"), QPointF(0, 0)));
+    pin(QStringLiteral("sink_0"), QStringLiteral("d"))->flashRed(50);
+    QVERIFY(g->state->set_port_map_entry(QStringLiteral("sink_0"), QStringLiteral("d"),
+                                         QStringLiteral("'0'")));
+    QTest::qWait(120);
+    QCOMPARE(pinCount(block(QStringLiteral("sink_0"))), 2);
+}
+
+// The click that makes a wire comes to a pin, and the new wire makes the
+// pins of the block again. The pin must stay until its handler returns.
+void GuiTests::pinStaysUntilItsClickIsComplete() {
+    struct Watch : QObject {
+        bool *gone;
+        explicit Watch(bool *g) : gone(g) {}
+        ~Watch() override { *gone = true; }
+    };
+    struct WatchItem : QGraphicsRectItem {
+        Watch watch;
+        WatchItem(QGraphicsItem *parent, bool *gone) : QGraphicsRectItem(parent), watch(gone) {}
+    };
+    QVERIFY(g->view->placeModule(QStringLiteral("sink"), QPointF(0, 0)));
+    PortPinItem *d = pin(QStringLiteral("sink_0"), QStringLiteral("d"));
+    QVERIFY(d);
+    // A child of the pin goes away with the pin.
+    bool gone = false;
+    new WatchItem(d, &gone);
+    QVERIFY(g->state->set_port_map_entry(QStringLiteral("sink_0"), QStringLiteral("d"),
+                                         QStringLiteral("'0'")));
+    QVERIFY(!gone);
+    QVERIFY(pin(QStringLiteral("sink_0"), QStringLiteral("d")) != d);
+    QTRY_VERIFY(gone);
+}
+
 extern "C" int run_gui_tests() {
     // The platform is fixed here, so that no call of the tests can open a
     // window on the screen.

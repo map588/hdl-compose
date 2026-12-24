@@ -50,4 +50,6 @@ class GuiTests : public QObject {
     void codeShowsInAMonospacedFontWithTheTheme();
     void cancelStopsTheProcessesOfATool();
     void toolThatDoesNotStartLeavesTheMenuOn();
+    void pinThatGoesAwayStopsItsRedFlash();
+    void pinStaysUntilItsClickIsComplete();
 };

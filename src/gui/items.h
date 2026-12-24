@@ -38,6 +38,7 @@
 #include <QTimer>
 #include <QVector>
 #include <cmath>
+#include <memory>
 #include <vector>
 
 #include "hdl-compose/src/gui/bridge.cxxqt.h"
@@ -388,6 +389,8 @@ class PortPinItem : public QGraphicsItem {
     PinSide side() const { return m_side; }
 
     void setWireTool(WireTool *wt) { m_wire_tool = wt; }
+    // The pin leaves the canvas: the tool must not use it any more.
+    void detachWireTool();
     void setArmedState(bool armed) {
         if (m_armed_state != armed) {
             m_armed_state = armed;
@@ -426,6 +429,7 @@ class PortPinItem : public QGraphicsItem {
     int m_slot = 0;
     WireTool *m_wire_tool = nullptr;
     bool m_flash = false;
+    std::unique_ptr<QObject> m_flash_guard; // its end stops the flash timer
     bool m_armed_state = false;
 };
 
@@ -620,10 +624,14 @@ class InstanceItem : public QGraphicsRectItem {
     }
 
     void relayoutPins() {
+        // A connection comes from the mouse handler of a pin, and that pin
+        // can be one of these. So take the pins out of the scene now, and
+        // delete them when the handler is complete.
         for (auto *pin : m_pins) {
+            pin->detachWireTool();
             scene()->removeItem(pin);
-            delete pin;
         }
+        QTimer::singleShot(0, [old = std::move(m_pins)]() { qDeleteAll(old); });
         m_pins.clear();
         layoutPins();
         update();
