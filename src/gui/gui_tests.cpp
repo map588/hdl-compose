@@ -42,6 +42,8 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QTreeView>
+#include <QScrollBar>
 #include <QFileDevice>
 #include <QPushButton>
 #include <QFontMetrics>
@@ -1718,6 +1720,101 @@ void GuiTests::pinStaysUntilItsClickIsComplete() {
     QVERIFY(!gone);
     QVERIFY(pin(QStringLiteral("sink_0"), QStringLiteral("d")) != d);
     QTRY_VERIFY(gone);
+}
+
+// --- What an edit leaves as it is --------------------------------------------
+
+// Each edit makes the lists of the sidebar again. That opened each folded
+// row and put the lists back to their start.
+void GuiTests::sidebarKeepsItsFoldedRowsAndItsPlace() {
+    for (int i = 0; i < 40; ++i)
+        QVERIFY(g->state->add_instance(QStringLiteral("s%1").arg(i), QStringLiteral("sink")));
+    settle();
+    auto *tree = g->window->findChild<QTreeView *>();
+    QVERIFY(tree);
+    QScrollBar *bar = tree->verticalScrollBar();
+    QVERIFY(bar->maximum() > 5);
+    bar->setValue(5);
+    const QString current = QStringLiteral("s7");
+    g->state->set_selected_instance(current);
+    const int place = bar->value();
+
+    QVERIFY(g->state->set_port_map_entry(QStringLiteral("s0"), QStringLiteral("d"), QStringLiteral("'0'")));
+    settle();
+    QCOMPARE(bar->value(), place);
+    QCOMPARE(tree->currentIndex().data(Qt::UserRole).toString(), current);
+
+    tree->collapse(tree->model()->index(0, 0));
+    QVERIFY(g->state->set_port_map_entry(QStringLiteral("s1"), QStringLiteral("d"), QStringLiteral("'0'")));
+    settle();
+    QVERIFY(!tree->isExpanded(tree->model()->index(0, 0)));
+}
+
+void GuiTests::undoKeepsAnOpenPortGroupAndTheEditor() {
+    const QString name = QStringLiteral("sink_0");
+    QVERIFY(g->view->placeModule(QStringLiteral("sink"), QPointF(0, 0)));
+    QVERIFY(g->view->placeModule(QStringLiteral("sink"), QPointF(0, 200)));
+    QVERIFY(g->state->create_manual_bundle(name, QStringLiteral("bus"), QStringLiteral("d,e")));
+    settle();
+    g->state->set_selected_instance(name);
+    block(name)->toggleBundleExpanded(QStringLiteral("bus"));
+    QCOMPARE(pinCount(block(name)), 3);
+    const QPointF other = modelPos(QStringLiteral("sink_1"));
+
+    QVERIFY(g->state->set_port_map_entry(name, QStringLiteral("d"), QStringLiteral("'0'")));
+    QVERIFY(g->state->undo());
+    settle();
+    QCOMPARE(pinCount(block(name)), 3);
+    QVERIFY(block(name)->bundleExpanded(QStringLiteral("bus")));
+    // The open group does not move the other blocks of the design.
+    QCOMPARE(modelPos(QStringLiteral("sink_1")), other);
+    QPlainTextEdit *editor = g->window->findChild<QPlainTextEdit *>();
+    QVERIFY(editor->toPlainText().contains(QStringLiteral("port map")));
+}
+
+// The canvas keeps the place of a top-level port by its name. A port with
+// the same name in the next design got the place of the last design.
+void GuiTests::placeOfATopLevelPortStaysInItsDesign() {
+    const auto port = []() -> TopPortItem * {
+        for (QGraphicsItem *item : g->view->scene()->items())
+            if (auto *top = dynamic_cast<TopPortItem *>(item))
+                return top;
+        return nullptr;
+    };
+    const auto make = [](const QString &path) {
+        QVERIFY(g->state->new_project_at(path, 0));
+        QVERIFY(g->state->add_library_path(g->file(QStringLiteral("sink.vhd"))));
+        QVERIFY(g->view->placeModule(QStringLiteral("sink"), QPointF(0, -100)));
+        QVERIFY(g->view->placeModule(QStringLiteral("sink"), QPointF(0, 300)));
+        QCOMPARE(g->state->promote_port_to_top(QStringLiteral("sink_0"), QStringLiteral("d")),
+                 QStringLiteral("d"));
+        QVERIFY(g->state->save_project());
+    };
+    const QString first = g->file(QStringLiteral("first.hdlc"));
+    const QString second = g->file(QStringLiteral("second.hdlc"));
+    make(second);
+    make(first);
+    hdlc_test_open_project(g->window.get(), second);
+    QVERIFY(port());
+    const qreal start = port()->pos().y();
+    hdlc_test_open_project(g->window.get(), first);
+    const QPoint from = onCanvas(port()->mapToScene(QPointF(-6, 0)));
+    const QPoint to = onCanvas(port()->mapToScene(QPointF(-6, 150)));
+    pressAndMove(from, to);
+    QTest::mouseRelease(g->view->viewport(), Qt::LeftButton, {}, to);
+    settle();
+    const qreal moved = port()->pos().y();
+    QVERIFY(std::abs(moved - start) > 50);
+
+    // An edit and its undo keep the place.
+    QVERIFY(g->state->set_port_map_entry(QStringLiteral("sink_0"), QStringLiteral("e"), QStringLiteral("'0'")));
+    QVERIFY(g->state->undo());
+    settle();
+    QCOMPARE(port()->pos().y(), moved);
+
+    hdlc_test_open_project(g->window.get(), second);
+    settle();
+    QCOMPARE(port()->pos().y(), start);
 }
 
 extern "C" int run_gui_tests() {

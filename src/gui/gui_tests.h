@@ -52,4 +52,7 @@ class GuiTests : public QObject {
     void toolThatDoesNotStartLeavesTheMenuOn();
     void pinThatGoesAwayStopsItsRedFlash();
     void pinStaysUntilItsClickIsComplete();
+    void sidebarKeepsItsFoldedRowsAndItsPlace();
+    void undoKeepsAnOpenPortGroupAndTheEditor();
+    void placeOfATopLevelPortStaysInItsDesign();
 };

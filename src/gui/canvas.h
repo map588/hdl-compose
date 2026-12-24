@@ -446,7 +446,15 @@ class CanvasLayer {
     WireTool *wireTool() { return &m_wire_tool; }
     AppState *state() const { return m_state; }
 
-    void rebuild() {
+    // `new_design`: the blocks are of another design, so nothing of the
+    // view of the last one stays.
+    void rebuild(bool new_design = false) {
+        for (auto it = m_items.constBegin(); it != m_items.constEnd(); ++it)
+            m_open_bundles.insert(it.key(), it.value()->expandedBundles());
+        if (new_design) {
+            m_open_bundles.clear();
+            m_top_port_y.clear();
+        }
         m_wire_tool.cancel();
         m_dragging = false; // the dragged items go away with the scene
         m_scene->clear(); // deletes hull items too — just drop the pointers
@@ -480,6 +488,24 @@ class CanvasLayer {
         QString sel = m_state->selected_instance();
         if (!sel.isEmpty()) {
             refreshSelectionHighlight();
+        }
+    }
+
+    // Open the port groups that were open before the last rebuild. Call it
+    // after settleAll: an open group makes its block higher, and the new
+    // height must not move the other blocks in the model.
+    void restoreOpenBundles() {
+        bool any = false;
+        for (auto it = m_items.constBegin(); it != m_items.constEnd(); ++it) {
+            const QSet<QString> open = m_open_bundles.value(it.key());
+            if (open.isEmpty())
+                continue;
+            it.value()->setExpandedBundles(open);
+            any = true;
+        }
+        if (any) {
+            replanWires();
+            updateGroupHulls();
         }
     }
 
@@ -1207,6 +1233,7 @@ class CanvasLayer {
     std::vector<TopPortItem *> m_top_ports;
     QHash<QString, TopPortItem *> m_top_port_by_name;
     QHash<QString, qreal> m_top_port_y; // user-dragged Y overrides, by port name
+    QHash<QString, QSet<QString>> m_open_bundles; // open port groups, by instance name
     std::vector<WireItem *> m_wires;
     std::vector<JunctionDotItem *> m_junction_dots;
     QVector<GroupHullItem *> m_group_hulls;

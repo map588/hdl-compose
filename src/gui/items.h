@@ -614,6 +614,12 @@ class InstanceItem : public QGraphicsRectItem {
 
     void toggleBundleExpanded(const QString &bundle);
 
+    const QSet<QString> &expandedBundles() const { return m_expanded_bundles; }
+    void setExpandedBundles(const QSet<QString> &bundles) {
+        m_expanded_bundles = bundles;
+        relayoutPins();
+    }
+
     bool bundleExpanded(const QString &bundle) const { return m_expanded_bundles.contains(bundle); }
 
     // Max pixel width a pin label may occupy on the given side before

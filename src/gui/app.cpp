@@ -865,6 +865,7 @@ class MainWindow : public QMainWindow {
         library_label->setContentsMargins(4, 4, 4, 0);
         auto *library_view = new LibraryView(sidebar_splitter);
         library_view->setObjectName(QStringLiteral("library_view"));
+        m_library_view = library_view;
         m_library_model = new QStandardItemModel(this);
         library_view->setModel(m_library_model);
         auto *library_container = new QWidget(sidebar_splitter);
@@ -1264,10 +1265,11 @@ class MainWindow : public QMainWindow {
         // Sidebar + canvas reactive.
         connect(m_state, &AppState::project_loaded, this, [this]() {
             refreshSidebar();
-            m_canvas_layer->rebuild();
+            m_canvas_layer->rebuild(m_opening);
             // Grid migration: saves from older column-pitch values land
             // off-grid and misroute wires. No-op when already on grid.
             m_canvas_layer->settleAll();
+            m_canvas_layer->restoreOpenBundles();
         });
         // The module of an instance changed on the disk, so its block has
         // old pins. refresh_canvas() sends groups_changed, which builds the
@@ -1287,6 +1289,7 @@ class MainWindow : public QMainWindow {
             refreshSidebar();
             m_canvas_layer->rebuild();
             m_canvas_layer->settleAll();
+            m_canvas_layer->restoreOpenBundles();
             if (m_canvas)
                 m_canvas->centerOn(center);
         });
@@ -1641,13 +1644,61 @@ class MainWindow : public QMainWindow {
             }
         }
         // The library list offers the designs that can be placed.
+        refreshLibraryList();
+    }
+
+    void refreshLibraryList() {
+        const QString current = m_library_view->currentIndex().data(Qt::UserRole).toString();
+        const int scroll = m_library_view->verticalScrollBar()->value();
         rebuild_library_model(m_library_model, m_state);
+        if (!current.isEmpty()) {
+            const auto hits = m_library_model->match(m_library_model->index(0, 0), Qt::UserRole, current, 1,
+                                                     Qt::MatchExactly);
+            if (!hits.isEmpty())
+                m_library_view->setCurrentIndex(hits.first());
+        }
+        m_library_view->doItemsLayout();
+        m_library_view->verticalScrollBar()->setValue(scroll);
+    }
+
+    // The row of the design and the row of each instance. The name of the
+    // design row is empty (Qt::UserRole).
+    void eachTreeRow(const std::function<void(const QModelIndex &)> &visit) {
+        const QModelIndex root = m_tree_model->index(0, 0);
+        if (!root.isValid())
+            return;
+        visit(root);
+        for (int row = 0; row < m_tree_model->rowCount(root); ++row)
+            visit(m_tree_model->index(row, 0, root));
     }
 
     void refreshSidebar() {
+        // Each change of the design comes here. The models are made again, so
+        // keep what the user sees: the folded rows, the current row and the
+        // place of the scroll bars.
+        QSet<QString> folded;
+        eachTreeRow([&](const QModelIndex &index) {
+            if (m_tree_model->hasChildren(index) && !m_tree_view->isExpanded(index))
+                folded.insert(index.data(Qt::UserRole).toString());
+        });
+        const QString current = m_tree_view->currentIndex().data(Qt::UserRole).toString();
+        const int tree_scroll = m_tree_view->verticalScrollBar()->value();
+
         rebuild_tree_model(m_tree_model, m_state, m_dirty_icon);
-        rebuild_library_model(m_library_model, m_state);
+        refreshLibraryList();
         m_tree_view->expandAll();
+        // First the current row, because the tree unfolds the rows above it.
+        eachTreeRow([&](const QModelIndex &index) {
+            if (!current.isEmpty() && index.data(Qt::UserRole).toString() == current)
+                m_tree_view->setCurrentIndex(index);
+        });
+        eachTreeRow([&](const QModelIndex &index) {
+            if (folded.contains(index.data(Qt::UserRole).toString()))
+                m_tree_view->collapse(index);
+        });
+        // The scroll bar has its new range only after the layout.
+        m_tree_view->doItemsLayout();
+        m_tree_view->verticalScrollBar()->setValue(tree_scroll);
         // The empty-canvas hint depends on project, library and instances.
         if (m_canvas)
             m_canvas->viewport()->update();
@@ -2603,6 +2654,7 @@ class MainWindow : public QMainWindow {
     QStandardItemModel *m_tree_model = nullptr;
     QTreeView *m_tree_view = nullptr;
     QStandardItemModel *m_library_model = nullptr;
+    QListView *m_library_view = nullptr;
     QListWidget *m_designs_list = nullptr;
     CanvasView *m_canvas = nullptr;
     QMenu *m_recent_menu = nullptr;
