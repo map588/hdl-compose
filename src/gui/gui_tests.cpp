@@ -1772,8 +1772,8 @@ void GuiTests::undoKeepsAnOpenPortGroupAndTheEditor() {
     QVERIFY(editor->toPlainText().contains(QStringLiteral("port map")));
 }
 
-// The canvas keeps the place of a top-level port by its name. A port with
-// the same name in the next design got the place of the last design.
+// The design holds the place of a top-level port. A port with the same name
+// in the next design got the place of the last design, and no file had it.
 void GuiTests::placeOfATopLevelPortStaysInItsDesign() {
     const auto port = []() -> TopPortItem * {
         for (QGraphicsItem *item : g->view->scene()->items())
@@ -1812,9 +1812,26 @@ void GuiTests::placeOfATopLevelPortStaysInItsDesign() {
     settle();
     QCOMPARE(port()->pos().y(), moved);
 
+    QVERIFY(g->state->save_project());
     hdlc_test_open_project(g->window.get(), second);
     settle();
     QCOMPARE(port()->pos().y(), start);
+    // The file of the first design has the place.
+    hdlc_test_open_project(g->window.get(), first);
+    settle();
+    QCOMPARE(port()->pos().y(), moved);
+
+    // The drag was one undo step; a new one goes back with Undo.
+    const QPoint grab = onCanvas(port()->mapToScene(QPointF(-6, 0)));
+    pressAndMove(grab, grab - QPoint(0, 60));
+    QTest::mouseRelease(g->view->viewport(), Qt::LeftButton, {}, grab - QPoint(0, 60));
+    settle();
+    QVERIFY(port()->pos().y() < moved - 20);
+    QVERIFY(g->state->getDirty());
+    QVERIFY(g->state->undo());
+    settle();
+    QCOMPARE(port()->pos().y(), moved);
+    QVERIFY(!g->state->getDirty());
 }
 
 extern "C" int run_gui_tests() {

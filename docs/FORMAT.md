@@ -47,6 +47,12 @@ Validation is net-level: a net with **two or more hard drivers** (instance
 outputs / top inputs, InOut excluded) is an error; a net with **no driver**
 is a warning.
 
+## Places of top-level ports
+
+`top_port_positions` is optional: a map from the name of a top-level port to
+its vertical position in the GUI, for each port that the user moved. It has
+no effect on the generated HDL.
+
 ## Constants
 
 `{"Constant": "<literal>"}` ties an input to a literal, emitted verbatim in

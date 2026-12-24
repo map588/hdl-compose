@@ -453,7 +453,6 @@ class CanvasLayer {
             m_open_bundles.insert(it.key(), it.value()->expandedBundles());
         if (new_design) {
             m_open_bundles.clear();
-            m_top_port_y.clear();
         }
         m_wire_tool.cancel();
         m_dragging = false; // the dragged items go away with the scene
@@ -578,11 +577,18 @@ class CanvasLayer {
         return std::min(std::max(y, top), bot);
     }
 
-    // Persist a user-dragged top-port Y so rebuildTopPorts re-applies it
-    // instead of restacking to the default.
-    void setTopPortY(const QString &name, qreal y) {
-        m_top_port_y[name] = clampTopPortY(y);
+    // Write the places of dragged top-level ports to the design, as one undo
+    // step. rebuildTopPorts puts the ports there and not in the default stack.
+    void placeTopPorts(const QVector<TopPortItem *> &ports) {
+        m_state->begin_batch();
+        for (TopPortItem *tp : ports)
+            m_state->set_top_port_pos_y(tp->portName(), clampTopPortY(tp->pos().y()));
+        m_state->end_batch();
         replanWires();
+    }
+
+    qreal topPortY(const QString &name, qreal default_y) const {
+        return m_state->top_port_is_placed(name) ? clampTopPortY(m_state->top_port_pos_y(name)) : default_y;
     }
 
     void rebuildTopPorts() {
@@ -611,7 +617,7 @@ class CanvasLayer {
         for (int i : inputs) {
             QString nm = m_state->top_port_name(i);
             auto *tp = new TopPortItem(nm, 0, m_state->top_port_width(i), PinSide::Left);
-            qreal y = m_top_port_y.contains(nm) ? clampTopPortY(m_top_port_y.value(nm)) : in_y;
+            qreal y = topPortY(nm, in_y);
             tp->setLockedX(in_x);
             tp->setLayer(this);
             tp->setPos(in_x, y);
@@ -624,7 +630,7 @@ class CanvasLayer {
         for (int i : outputs) {
             QString nm = m_state->top_port_name(i);
             auto *tp = new TopPortItem(nm, 1, m_state->top_port_width(i), PinSide::Right);
-            qreal y = m_top_port_y.contains(nm) ? clampTopPortY(m_top_port_y.value(nm)) : out_y;
+            qreal y = topPortY(nm, out_y);
             tp->setLockedX(out_x);
             tp->setLayer(this);
             tp->setPos(out_x, y);
@@ -877,10 +883,10 @@ class CanvasLayer {
         // settle is in the batch, so the command stays one undo step.
         if (!locked.isEmpty())
             settleAfterMove(locked);
-        m_state->end_batch();
         rebuildTopPorts();
         replanWires();
         tidyTopPorts();
+        m_state->end_batch();
         updateGroupHulls();
     }
 
@@ -946,7 +952,7 @@ class CanvasLayer {
                 for (auto &e : list)
                     e.y -= over;
             for (auto &e : list) {
-                m_top_port_y[e.tp->portName()] = e.y;
+                m_state->set_top_port_pos_y(e.tp->portName(), e.y);
                 e.tp->setPos(e.tp->lockedX(), e.y);
             }
         }
@@ -1232,7 +1238,6 @@ class CanvasLayer {
     QHash<QString, InstanceItem *> m_items;
     std::vector<TopPortItem *> m_top_ports;
     QHash<QString, TopPortItem *> m_top_port_by_name;
-    QHash<QString, qreal> m_top_port_y; // user-dragged Y overrides, by port name
     QHash<QString, QSet<QString>> m_open_bundles; // open port groups, by instance name
     std::vector<WireItem *> m_wires;
     std::vector<JunctionDotItem *> m_junction_dots;

@@ -93,6 +93,7 @@ impl Schematic {
             aliases: HashMap::new(),
             library_paths: Vec::new(),
             groups: Vec::new(),
+            top_port_positions: HashMap::new(),
         }
     }
 
@@ -340,6 +341,8 @@ impl Schematic {
             NetRef::TopPort(name) | NetRef::TopPortSlice(name, _) => !removed.contains(name),
             _ => true,
         });
+        self.top_port_positions
+            .retain(|name, _| new_names.contains(name));
         self.top_name = new_top_name;
         self.top_generics = new_generics;
         self.top_ports = new_ports;

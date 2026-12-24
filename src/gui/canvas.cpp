@@ -154,9 +154,10 @@ void TopPortItem::mouseReleaseEvent(QGraphicsSceneMouseEvent *event) {
         if (m_moved) {
             m_moved = false;
             if (m_layer) {
-                m_layer->setTopPortY(portName(), pos().y());
+                QVector<TopPortItem *> moved{this};
                 for (const auto &entry : m_drag_group)
-                    m_layer->setTopPortY(entry.first->portName(), entry.first->pos().y());
+                    moved << entry.first;
+                m_layer->placeTopPorts(moved);
             }
         } else if (m_wire_tool) {
             // No drag: treat as a click — arm/commit a wire like a normal pin.

@@ -150,6 +150,17 @@ pub mod qobject {
         #[qinvokable]
         fn set_instance_position(self: Pin<&mut AppState>, name: &QString, x: f64, y: f64) -> bool;
 
+        /// True when the user placed the top-level port `name`.
+        #[qinvokable]
+        fn top_port_is_placed(self: &AppState, name: &QString) -> bool;
+
+        /// The Y of a placed top-level port, else 0.
+        #[qinvokable]
+        fn top_port_pos_y(self: &AppState, name: &QString) -> f64;
+
+        #[qinvokable]
+        fn set_top_port_pos_y(self: Pin<&mut AppState>, name: &QString, y: f64) -> bool;
+
         #[qinvokable]
         fn instance_pos_x(self: &AppState, index: i32) -> f64;
 
@@ -2261,6 +2272,40 @@ impl qobject::AppState {
             .unwrap_or(0.0)
     }
 
+    fn top_port_position(&self, name: &QString) -> Option<f64> {
+        let s = self.rust().schematic.as_ref()?;
+        s.top_port_positions.get(&name.to_string()).copied()
+    }
+
+    pub fn top_port_is_placed(&self, name: &QString) -> bool {
+        self.top_port_position(name).is_some()
+    }
+
+    pub fn top_port_pos_y(&self, name: &QString) -> f64 {
+        self.top_port_position(name).unwrap_or_default()
+    }
+
+    /// Called at the end of a drag and by Tidy. The canvas has the port at
+    /// `y` already, so no signal is necessary.
+    pub fn set_top_port_pos_y(mut self: Pin<&mut Self>, name: &QString, y: f64) -> bool {
+        let name = name.to_string();
+        let exists = self
+            .as_ref()
+            .rust()
+            .schematic
+            .as_ref()
+            .is_some_and(|s| s.top_ports.iter().any(|p| p.name == name));
+        if !exists {
+            return false;
+        }
+        self.as_mut().push_snapshot();
+        if let Some(s) = self.as_mut().rust_mut().get_mut().schematic.as_mut() {
+            s.top_port_positions.insert(name, y);
+        }
+        self.as_mut().set_dirty(true);
+        true
+    }
+
     pub fn set_selected_instance(mut self: Pin<&mut Self>, name: &QString) {
         let name_s = name.to_string();
         self.as_mut().rust_mut().get_mut().selected_instance = name_s.clone();
@@ -2946,6 +2991,7 @@ impl qobject::AppState {
                 .as_mut()
                 .expect("checked above");
             s.top_ports.retain(|p| p.name != name_s);
+            s.top_port_positions.remove(&name_s);
             // Disconnect any port_map entry that referenced this top port.
             let target = NetRef::TopPort(name_s.clone());
             for inst in s.instances.iter_mut() {

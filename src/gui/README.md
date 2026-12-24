@@ -60,6 +60,8 @@ Entry:
 - **Top-level buffer:** `top_level_buffer`, `commit_top_level_buffer`. Its
   grammar is in `bridge.rs` (crate only: `parse_top_level_buffer`,
   `ParsedTopLevel`, `resolve_top_port_name`).
+- **Top-level ports on the canvas:** `top_port_is_placed`,
+  `top_port_pos_y`, `set_top_port_pos_y`.
 - **Instances:** `add_instance`, `rename_instance`, `remove_instance`,
   `set_instance_position`, `set_selected_instance`, `selected_instance`,
   `instance_locked`, `set_instance_locked`, and read methods
@@ -233,8 +235,8 @@ C++ classes:
   actions ask about it [`app.cpp:MainWindow::flushEditor`,
   `app.cpp:MainWindow::leaveEditor`].
 - `project_loaded` also comes with undo, redo and a new top-level port. The
-  window keeps the open instance of the editor, the open port groups and the
-  places of the top-level ports then, and drops them only at an open
+  window keeps the open instance of the editor and the open port groups then,
+  and drops them only at an open
   [`app.cpp:MainWindow::m_opening`, `canvas.h:CanvasLayer::rebuild`,
   `canvas.h:CanvasLayer::restoreOpenBundles`].
 - A pin that leaves its block is deleted from the event loop, because the

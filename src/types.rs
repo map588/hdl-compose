@@ -285,6 +285,15 @@ pub struct Schematic {
     /// Hierarchical groupings; absent in pre-v5 files.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<Group>,
+    /// The vertical position of each top-level port that the user placed in
+    /// the GUI, by port name. Absent for a port at its default place. It has
+    /// no effect on the generated HDL.
+    #[serde(
+        default,
+        skip_serializing_if = "HashMap::is_empty",
+        serialize_with = "serialize_sorted"
+    )]
+    pub top_port_positions: HashMap<String, f64>,
 }
 
 #[cfg(test)]

@@ -41,6 +41,14 @@
     "top_name": {
       "type": "string"
     },
+    "top_port_positions": {
+      "description": "The vertical position of each top-level port that the user placed in\nthe GUI, by port name. Absent for a port at its default place. It has\nno effect on the generated HDL.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "number",
+        "format": "double"
+      }
+    },
     "top_ports": {
       "type": "array",
       "items": {
