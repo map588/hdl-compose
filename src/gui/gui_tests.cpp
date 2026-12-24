@@ -42,6 +42,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QPlainTextEdit>
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
@@ -1453,6 +1454,111 @@ void GuiTests::preferencesKeepTheTerminalApartFromTheEditorCommand() {
         &answered);
     preferences->trigger();
     QCOMPARE(answered, 2);
+}
+
+// --- Text of the editor that is not committed --------------------------------
+
+// The text editor of the open instance.
+static QPlainTextEdit *miniEditor() {
+    return g->window->findChild<QPlainTextEdit *>();
+}
+
+// Select `sink_0` and type a port map with `d => rhs`.
+static void typeThePortMapOfTheSink(const QString &rhs) {
+    g->state->set_selected_instance(QStringLiteral("sink_0"));
+    miniEditor()->setPlainText(
+        QStringLiteral("port map (\n    d => %1,\n    e => open\n);\n").arg(rhs));
+}
+
+// Save, close and Undo start with a key or from the menu bar, so the editor
+// keeps the focus and sends no commit. They used the design without the
+// text, and the text was lost.
+void GuiTests::typedTextIsInTheDesignForSaveCloseAndUndo() {
+    QVERIFY(g->view->placeModule(QStringLiteral("source"), QPointF(0, 0)));
+    QVERIFY(g->view->placeModule(QStringLiteral("sink"), QPointF(640, 0)));
+    const auto connection = []() {
+        return g->state->port_map_entry(QStringLiteral("sink_0"), QStringLiteral("d"));
+    };
+
+    typeThePortMapOfTheSink(QStringLiteral("source_0.q"));
+    QCOMPARE(connection(), QString());
+    action(QStringLiteral("Save"))->trigger();
+    QCOMPARE(connection(), QStringLiteral("source_0.q"));
+    QVERIFY(content(g->project).contains("InstancePort"));
+
+    // Undo takes back the typed text, and no later commit brings it again.
+    typeThePortMapOfTheSink(QStringLiteral("'1'"));
+    settle();
+    action(QStringLiteral("Undo"))->setEnabled(true);
+    action(QStringLiteral("Undo"))->trigger();
+    settle();
+    QCOMPARE(connection(), QStringLiteral("source_0.q"));
+    // The editor stays on its instance and shows the design.
+    QVERIFY(miniEditor()->toPlainText().contains(QStringLiteral("source_0.q")));
+    action(QStringLiteral("Save"))->trigger();
+    QCOMPARE(connection(), QStringLiteral("source_0.q"));
+    QVERIFY(!g->state->getDirty());
+
+    typeThePortMapOfTheSink(QStringLiteral("'0'"));
+    QVERIFY(!g->state->getDirty());
+    int answered = 0;
+    clickInNextMessageBox(QMessageBox::Save, &answered);
+    QVERIFY(g->window->close());
+    QCOMPARE(answered, 1);
+    QVERIFY(content(g->project).contains("'0'"));
+}
+
+void GuiTests::saveAsksAboutTextThatDoesNotParse() {
+    QVERIFY(g->view->placeModule(QStringLiteral("sink"), QPointF(0, 0)));
+    const QByteArray before = content(g->project);
+    typeThePortMapOfTheSink(QStringLiteral("not a name"));
+
+    int answered = 0;
+    clickTextInNextMessageBox(QStringLiteral("Go Back"), &answered);
+    action(QStringLiteral("Save"))->trigger();
+    QCOMPARE(answered, 1);
+    QCOMPARE(content(g->project), before);
+    QCOMPARE(g->state->selected_instance(), QStringLiteral("sink_0"));
+    QVERIFY(miniEditor()->toPlainText().contains(QStringLiteral("not a name")));
+
+    clickTextInNextMessageBox(QStringLiteral("Continue Without It"), &answered);
+    action(QStringLiteral("Save"))->trigger();
+    QCOMPARE(answered, 2);
+    QVERIFY(content(g->project).contains("sink_0"));
+    QVERIFY(miniEditor()->toPlainText().contains(QStringLiteral("not a name")));
+}
+
+// The model refuses text with an error. To select another block replaced
+// that text with the text of the other block.
+void GuiTests::textThatDoesNotParseComesBackWithItsBlock() {
+    QVERIFY(g->view->placeModule(QStringLiteral("source"), QPointF(0, 0)));
+    QVERIFY(g->view->placeModule(QStringLiteral("sink"), QPointF(640, 0)));
+    typeThePortMapOfTheSink(QStringLiteral("not a name"));
+
+    g->state->set_selected_instance(QStringLiteral("source_0"));
+    QVERIFY(!miniEditor()->toPlainText().contains(QStringLiteral("not a name")));
+    g->state->set_selected_instance(QStringLiteral("sink_0"));
+    QVERIFY(miniEditor()->toPlainText().contains(QStringLiteral("not a name")));
+
+    // The corrected text goes into the design, and no old text stays.
+    typeThePortMapOfTheSink(QStringLiteral("source_0.q"));
+    g->state->set_selected_instance(QStringLiteral("source_0"));
+    QCOMPARE(g->state->port_map_entry(QStringLiteral("sink_0"), QStringLiteral("d")),
+             QStringLiteral("source_0.q"));
+    g->state->set_selected_instance(QStringLiteral("sink_0"));
+    QVERIFY(miniEditor()->toPlainText().contains(QStringLiteral("source_0.q")));
+
+    // Another design does not get the text.
+    typeThePortMapOfTheSink(QStringLiteral("not a name"));
+    int answered = 0;
+    clickTextInNextMessageBox(QStringLiteral("Continue Without It"), &answered);
+    QTimer::singleShot(200, g->window.get(), [&answered]() {
+        clickInNextMessageBox(QMessageBox::Save, &answered);
+    });
+    hdlc_test_open_project(g->window.get(), g->project);
+    QCOMPARE(answered, 2);
+    g->state->set_selected_instance(QStringLiteral("sink_0"));
+    QVERIFY(!miniEditor()->toPlainText().contains(QStringLiteral("not a name")));
 }
 
 extern "C" int run_gui_tests() {

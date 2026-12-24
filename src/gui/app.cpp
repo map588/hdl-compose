@@ -1074,7 +1074,10 @@ class MainWindow : public QMainWindow {
         connect(addSourceAct, &QAction::triggered, this, &MainWindow::onAddSource);
         connect(addFolderAct, &QAction::triggered, this, &MainWindow::onAddFolder);
         connect(saveAct, &QAction::triggered, this, &MainWindow::onSaveProject);
-        connect(saveAsAct, &QAction::triggered, this, [this]() { saveAsProject(); });
+        connect(saveAsAct, &QAction::triggered, this, [this]() {
+            if (flushEditor(QStringLiteral("Save Design")))
+                saveAsProject();
+        });
         connect(generateAct, &QAction::triggered, this, [this]() { onGenerate(false); });
         connect(generateAsAct, &QAction::triggered, this, [this]() { onGenerate(true); });
         connect(reloadAct, &QAction::triggered, this, &MainWindow::onReloadLibrary);
@@ -1106,12 +1109,17 @@ class MainWindow : public QMainWindow {
         });
         connect(issuesAct, &QAction::triggered, this, &MainWindow::onShowValidationIssues);
         connect(controlsAct, &QAction::triggered, this, &MainWindow::onShowCanvasControls);
+        // Typed text is the last edit, so Undo takes it back first. Without
+        // the commit, the next commit of that text would bring back the
+        // connections that Undo removed.
         connect(m_undo_act, &QAction::triggered, this, [this]() {
+            commitEditor();
             if (m_state->undo()) {
                 statusBar()->showMessage(QStringLiteral("Undo"), 1500);
             }
         });
         connect(m_redo_act, &QAction::triggered, this, [this]() {
+            commitEditor();
             if (m_state->redo()) {
                 statusBar()->showMessage(QStringLiteral("Redo"), 1500);
             }
@@ -1140,7 +1148,7 @@ class MainWindow : public QMainWindow {
         // top-level entity buffer. Exit → repopulate from the still-selected
         // instance (or hide the editor if none).
         connect(m_editor_top_level_btn, &QPushButton::toggled, this, [this](bool checked) {
-            commitEditor(); // flush in-flight edit before swapping
+            leaveEditor(); // flush in-flight edit before swapping
             m_top_level_mode = checked;
             if (checked) {
                 m_state->set_selected_instance(QString());
@@ -1341,8 +1349,24 @@ class MainWindow : public QMainWindow {
         connect(m_state, &AppState::port_map_changed, this,
                 [editor_model_changed](const QString &, const QString &) { editor_model_changed(); });
         connect(m_state, &AppState::port_map_changed_bulk, this, editor_model_changed);
+        // project_loaded also comes with undo, redo and a new top-level port.
+        // The editor then stays on its instance, and text that is not in the
+        // design yet stays in the editor.
         connect(m_state, &AppState::project_loaded, this, [this]() {
-            m_editor_inst.clear();
+            if (m_opening) {
+                m_drafts.clear();
+                m_editor_editing = false;
+                m_editor_inst.clear();
+                repopulateEditor();
+                return;
+            }
+            const bool has_owner =
+                m_top_level_mode ||
+                (!m_editor_inst.isEmpty() && find_instance_index(m_state, m_editor_inst) >= 0);
+            if (m_editor_editing && has_owner)
+                return;
+            const QString selected = m_state->selected_instance();
+            m_editor_inst = find_instance_index(m_state, selected) >= 0 ? selected : QString();
             repopulateEditor();
         });
     }
@@ -1376,9 +1400,18 @@ class MainWindow : public QMainWindow {
 
     // --- Mini editor ------------------------------------------------------
 
+    // The key of the open buffer in m_drafts. The `:` keeps the top level
+    // apart from each instance name.
+    QString editorKey() const { return m_top_level_mode ? QStringLiteral("top:") : m_editor_inst; }
+
     void repopulateEditor() {
         m_editor_suppressing = true;
-        if (m_top_level_mode) {
+        const auto draft = m_drafts.constFind(editorKey());
+        const bool has_draft = draft != m_drafts.constEnd();
+        if (has_draft) {
+            m_editor->setPlainText(*draft);
+            m_editor->show();
+        } else if (m_top_level_mode) {
             m_editor->setPlainText(m_state->top_level_buffer());
             m_editor->show();
         } else if (m_editor_inst.isEmpty()) {
@@ -1389,29 +1422,90 @@ class MainWindow : public QMainWindow {
             m_editor->show();
         }
         m_editor_suppressing = false;
-        m_editor_editing = false;
-        m_highlighter->setErrorLines({});
+        // A draft is still text that is not in the design.
+        m_editor_editing = has_draft;
+        m_highlighter->setErrorLines(has_draft && !m_top_level_mode ? editorErrorLines() : QSet<int>());
         m_completer->popup()->hide();
         m_parse_timer->stop();
     }
 
-    void commitEditor() {
+    // The lines of the instance buffer that do not parse.
+    QSet<int> editorErrorLines() {
+        const FfiEditorIssues issues = m_state->check_instance_buffer(m_editor->toPlainText());
+        QSet<int> lines;
+        for (int line : issues.lines)
+            lines.insert(line);
+        return lines;
+    }
+
+    // Commit the buffer before the editor shows another one. Text that the
+    // model refuses stays as a draft, and comes back with its buffer.
+    void leaveEditor() {
+        if (commitEditor())
+            return;
+        m_drafts.insert(editorKey(), m_editor->toPlainText());
+        m_editor_editing = false;
+    }
+
+    // Put the typed text into the design before an action that uses the
+    // design. When the model refuses some text, ask. Returns true to
+    // continue without that text, false to go back to it.
+    bool flushEditor(const QString &title) {
+        leaveEditor();
+        // The text is still in the editor, so it is still being edited.
+        m_editor_editing = m_drafts.contains(editorKey());
+        QString key;
+        for (auto it = m_drafts.constBegin(); it != m_drafts.constEnd(); ++it) {
+            // An instance that is gone needs no text.
+            if (it.key() == QStringLiteral("top:") || find_instance_index(m_state, it.key()) >= 0) {
+                key = it.key();
+                break;
+            }
+        }
+        if (key.isEmpty())
+            return true;
+        const bool top = key == QStringLiteral("top:");
+        QMessageBox box(QMessageBox::Warning, title,
+                        QStringLiteral("The text of %1 in the editor has an error, so it is not in the design.")
+                            .arg(top ? QStringLiteral("the top level") : QStringLiteral("\"%1\"").arg(key)),
+                        QMessageBox::NoButton, this);
+        QPushButton *back = box.addButton(QStringLiteral("Go Back"), QMessageBox::RejectRole);
+        QPushButton *go_on = box.addButton(QStringLiteral("Continue Without It"), QMessageBox::AcceptRole);
+        box.setDefaultButton(back);
+        box.setEscapeButton(back);
+        box.exec();
+        if (box.clickedButton() == go_on)
+            return true;
+        m_show_editor_act->setChecked(true);
+        if (top)
+            m_editor_top_level_btn->setChecked(true);
+        else
+            m_state->set_selected_instance(key);
+        m_editor->setFocus();
+        return false;
+    }
+
+    // Returns false when the model refused the text. The text then stays in
+    // the editor.
+    bool commitEditor() {
         if (!m_editor_editing)
-            return; // nothing to commit
+            return true; // nothing to commit
+        const QString key = editorKey();
         if (m_top_level_mode) {
             if (!m_state->commit_top_level_buffer(m_editor->toPlainText())) {
                 QString err = m_state->last_error();
                 statusBar()->showMessage(
                     QStringLiteral("Top-level: %1").arg(err.isEmpty() ? QStringLiteral("commit refused") : err),
                     5000);
-                return;
+                return false;
             }
             m_editor_editing = false;
+            m_drafts.remove(key);
             statusBar()->showMessage(QStringLiteral("Top-level entity updated"), 2000);
-            return;
+            return true;
         }
         if (m_editor_inst.isEmpty())
-            return;
+            return true;
         FfiEditorIssues issues = m_state->commit_instance_buffer(m_editor_inst, m_editor->toPlainText());
         if (!issues.messages.empty()) {
             // Refuse silently: squiggles + status bar already told the user.
@@ -1419,13 +1513,15 @@ class MainWindow : public QMainWindow {
             statusBar()->showMessage(QStringLiteral("Mini editor: %1 parse error(s) — fix to commit")
                                          .arg(static_cast<int>(issues.messages.size())),
                                      4000);
-            return;
+            return false;
         }
         // Don't re-render: that would jump the cursor and clobber the user's
         // formatting. Just mark the buffer clean. Column normalization will
         // happen the next time selection_changed switches away.
         m_editor_editing = false;
+        m_drafts.remove(key);
         statusBar()->showMessage(QStringLiteral("Mini editor changes applied"), 2000);
+        return true;
     }
 
     void onParseTimeout() {
@@ -1436,16 +1532,13 @@ class MainWindow : public QMainWindow {
             m_completer->popup()->hide();
             return;
         }
-        FfiEditorIssues issues = m_state->check_instance_buffer(m_editor->toPlainText());
-        QSet<int> err_lines;
-        for (int line : issues.lines)
-            err_lines.insert(line);
+        const QSet<int> err_lines = editorErrorLines();
         m_highlighter->setErrorLines(err_lines);
-        if (issues.lines.empty()) {
+        if (err_lines.isEmpty()) {
             statusBar()->clearMessage();
         } else {
             statusBar()->showMessage(QStringLiteral("Mini editor: %1 parse error(s)")
-                                         .arg(static_cast<int>(issues.lines.size())));
+                                         .arg(static_cast<int>(err_lines.size())));
         }
 
         // Completer popup based on cursor context.
@@ -1571,7 +1664,7 @@ class MainWindow : public QMainWindow {
             m_chip_view->highlight(name);
         // Commit any outgoing edit against the previous instance before
         // switching so the user doesn't lose work.
-        commitEditor();
+        leaveEditor();
         // Selecting an instance kicks the editor out of top-level mode.
         if (!name.isEmpty() && m_top_level_mode) {
             m_top_level_mode = false;
@@ -1621,9 +1714,13 @@ class MainWindow : public QMainWindow {
         if (!ok || new_name.trimmed().isEmpty() || new_name == inst_name) {
             return;
         }
+        leaveEditor();
         if (!m_state->rename_instance(inst_name, new_name.trimmed())) {
             show_state_error(this, m_state, QStringLiteral("Rename"));
+        } else if (m_drafts.contains(inst_name)) {
+            m_drafts.insert(new_name.trimmed(), m_drafts.take(inst_name));
         }
+        repopulateEditor();
     }
 
     void promptDeleteInstance(const QString &inst_name) {
@@ -1664,6 +1761,9 @@ class MainWindow : public QMainWindow {
     /// Returns true to proceed, false if the user cancelled (or a chosen
     /// save failed).
     bool maybeSaveDirty() {
+        if (!flushEditor(QStringLiteral("Unsaved Changes"))) {
+            return false;
+        }
         if (!m_state->has_project() || !m_state->getDirty()) {
             return true;
         }
@@ -1715,7 +1815,10 @@ class MainWindow : public QMainWindow {
             }
         }
         // The open design stays when the new one is refused.
-        if (!m_state->new_project_at(path, lang)) {
+        m_opening = true;
+        const bool created = m_state->new_project_at(path, lang);
+        m_opening = false;
+        if (!created) {
             show_state_error(this, m_state, QStringLiteral("New Design"));
             return;
         }
@@ -1724,7 +1827,10 @@ class MainWindow : public QMainWindow {
     }
 
     void openProjectPath(const QString &path) {
-        if (!m_state->open_project(path)) {
+        m_opening = true;
+        const bool opened = m_state->open_project(path);
+        m_opening = false;
+        if (!opened) {
             show_state_error(this, m_state, QStringLiteral("Open Design"));
             return;
         }
@@ -1900,6 +2006,9 @@ class MainWindow : public QMainWindow {
             QMessageBox::information(this, QStringLiteral("Save"), QStringLiteral("No design to save."));
             return;
         }
+        if (!flushEditor(QStringLiteral("Save Design"))) {
+            return;
+        }
         if (m_state->save_project()) {
             statusBar()->showMessage(QStringLiteral("Saved"), 3000);
         } else {
@@ -1914,6 +2023,9 @@ class MainWindow : public QMainWindow {
     void onGenerate(bool ask) {
         if (!m_state->has_project()) {
             QMessageBox::information(this, QStringLiteral("Generate HDL"), QStringLiteral("No design loaded."));
+            return;
+        }
+        if (!flushEditor(QStringLiteral("Generate HDL"))) {
             return;
         }
         int lang = m_state->project_language();
@@ -2289,6 +2401,9 @@ class MainWindow : public QMainWindow {
             QMessageBox::information(this, QStringLiteral("Toolchain"), QStringLiteral("No design loaded."));
             return false;
         }
+        if (!flushEditor(QStringLiteral("Toolchain"))) {
+            return false;
+        }
         if (m_state->current_project_path().isEmpty()) {
             QMessageBox::information(this, QStringLiteral("Toolchain"),
                                      QStringLiteral("Save the design first — toolchain runs read it from disk."));
@@ -2470,6 +2585,10 @@ class MainWindow : public QMainWindow {
     QString m_editor_inst; // instance shown in the buffer; empty = none
     bool m_editor_editing = false;     // user typing; suppress auto-repopulate
     bool m_editor_suppressing = false; // programmatic setPlainText guard
+    // Text that the model refused, by editorKey(). It stays until a commit
+    // of its buffer passes or another design opens.
+    QMap<QString, QString> m_drafts;
+    bool m_opening = false; // project_loaded comes from an open, not from an edit
 };
 
 } // anonymous namespace

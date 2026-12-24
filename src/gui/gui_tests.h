@@ -43,4 +43,7 @@ class GuiTests : public QObject {
     void eachGateHasASymbolOfItsOwn();
     void editorCommandRunsInTheTerminalOfTheSettings();
     void preferencesKeepTheTerminalApartFromTheEditorCommand();
+    void typedTextIsInTheDesignForSaveCloseAndUndo();
+    void saveAsksAboutTextThatDoesNotParse();
+    void textThatDoesNotParseComesBackWithItsBlock();
 };
