@@ -812,6 +812,15 @@ class MainWindow : public QMainWindow {
         restoreWindowState();
     }
 
+    // The canvas layer goes away before the canvas. The pins use its wire
+    // tool when they are deleted, and the canvas uses the layer when it
+    // loses the focus.
+    ~MainWindow() override {
+        m_canvas->scene()->clear();
+        m_canvas->setWireTool(nullptr);
+        m_canvas->setCanvasLayer(nullptr);
+    }
+
     // A project file opened from outside the app (Finder double-click).
     void openFromSystem(const QString &path) {
         if (maybeSaveDirty()) {
