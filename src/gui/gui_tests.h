@@ -48,4 +48,6 @@ class GuiTests : public QObject {
     void textThatDoesNotParseComesBackWithItsBlock();
     void shiftClickChangesTheSelectionOfBlocks();
     void codeShowsInAMonospacedFontWithTheTheme();
+    void cancelStopsTheProcessesOfATool();
+    void toolThatDoesNotStartLeavesTheMenuOn();
 };

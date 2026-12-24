@@ -83,6 +83,11 @@
 #include <functional>
 #include <memory>
 
+#ifdef Q_OS_UNIX
+#include <csignal>
+#include <unistd.h>
+#endif
+
 #include "hdl-compose/src/gui/bridge.cxxqt.h"
 
 #include "canvas_constants.h"
@@ -2233,7 +2238,7 @@ class MainWindow : public QMainWindow {
 
   protected:
     void closeEvent(QCloseEvent *event) override {
-        if (maybeSaveDirty()) {
+        if (maybeSaveDirty() && stopTool()) {
             saveWindowState();
             event->accept();
         } else {
@@ -2273,6 +2278,21 @@ class MainWindow : public QMainWindow {
 
         m_tool_proc = new QProcess(this);
         m_tool_proc->setProcessChannelMode(QProcess::MergedChannels);
+#ifdef Q_OS_UNIX
+        // hdlc starts the tools (yosys, nextpnr, openFPGALoader). A session
+        // of their own puts them all in one process group for stopTool.
+        m_tool_proc->setChildProcessModifier([]() { ::setsid(); });
+#endif
+        connect(m_tool_proc, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+            // `finished` does not come for a process that did not start.
+            if (error != QProcess::FailedToStart)
+                return;
+            m_tool_output->appendPlainText(
+                QStringLiteral("== %1 did not start: %2 ==").arg(m_tool_verb, m_tool_proc->errorString()));
+            statusBar()->showMessage(QStringLiteral("%1 did not start — see Tool Output").arg(m_tool_verb),
+                                     8000);
+            toolEnded();
+        });
         connect(m_tool_proc, &QProcess::readyReadStandardOutput, this, [this]() {
             m_tool_output->moveCursor(QTextCursor::End);
             m_tool_output->insertPlainText(QString::fromLocal8Bit(m_tool_proc->readAllStandardOutput()));
@@ -2287,10 +2307,7 @@ class MainWindow : public QMainWindow {
                     statusBar()->showMessage(ok ? QStringLiteral("%1 passed").arg(m_tool_verb)
                                                 : QStringLiteral("%1 failed — see Tool Output").arg(m_tool_verb),
                                              8000);
-                    m_tool_cancel->setEnabled(false);
-                    for (QAction *a : std::as_const(m_toolchain_actions)) {
-                        a->setEnabled(true);
-                    }
+                    toolEnded();
                     // A build opens the chip view. A flash also makes a new
                     // placement, but the user asked for the board, not the
                     // view: load again only when the dock is open.
@@ -2299,8 +2316,37 @@ class MainWindow : public QMainWindow {
                     else if (ok && m_chip_dock && m_chip_dock->isVisible())
                         loadChipView();
                 });
-        connect(m_tool_cancel, &QPushButton::clicked, this, [this]() { m_tool_proc->kill(); });
+        connect(m_tool_cancel, &QPushButton::clicked, this, [this]() { stopTool(); });
         connect(clear, &QPushButton::clicked, this, [this]() { m_tool_output->clear(); });
+    }
+
+    void toolEnded() {
+        m_tool_cancel->setEnabled(false);
+        for (QAction *a : std::as_const(m_toolchain_actions)) {
+            a->setEnabled(true);
+        }
+    }
+
+    // Stop the tool run with each process that it started. Returns false
+    // when the user lets a write of the flash memory go on.
+    bool stopTool() {
+        if (!m_tool_proc || m_tool_proc->state() == QProcess::NotRunning)
+            return true;
+        if (m_tool_writes_flash) {
+            const auto btn = QMessageBox::warning(
+                this, QStringLiteral("Stop Flash"),
+                QStringLiteral("A stop now can leave the flash memory of the board incomplete. Stop?"),
+                QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (btn != QMessageBox::Yes)
+                return false;
+        }
+#ifdef Q_OS_UNIX
+        // The run can end while the question is open.
+        if (const qint64 pid = m_tool_proc->processId(); pid > 0)
+            ::kill(-static_cast<pid_t>(pid), SIGKILL);
+#endif
+        m_tool_proc->kill();
+        return true;
     }
 
     // --- Chip view ------------------------------------------------------
@@ -2521,6 +2567,7 @@ class MainWindow : public QMainWindow {
         args << extra_args;
 
         m_tool_verb = verb;
+        m_tool_writes_flash = extra_args.contains(QStringLiteral("--flash"));
         m_tool_dock->show();
         m_tool_output->appendPlainText(
             QStringLiteral("== hdlc %1 ==").arg(args.join(QStringLiteral(" "))));
@@ -2583,6 +2630,7 @@ class MainWindow : public QMainWindow {
     QList<QAction *> m_toolchain_actions;
     QAction *m_select_board_act = nullptr;
     QString m_tool_verb;
+    bool m_tool_writes_flash = false; // the run writes the flash memory of the board
 
     // Chip view state.
     QDockWidget *m_chip_dock = nullptr;

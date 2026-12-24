@@ -42,6 +42,8 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QFileDevice>
+#include <QPushButton>
 #include <QFontMetrics>
 #include <QPlainTextEdit>
 #include <QSettings>
@@ -1619,6 +1621,64 @@ void GuiTests::codeShowsInAMonospacedFontWithTheTheme() {
     QApplication::setPalette(palette);
     QCOMPARE(code_i, code_w);
     QVERIFY(text_i < text_w);
+}
+
+// --- Tool runs ---------------------------------------------------------------
+
+// The window starts a tool through the shell of the user (SHELL).
+struct ShellOfTheTest {
+    QByteArray before = qgetenv("SHELL");
+    explicit ShellOfTheTest(const QString &path) { qputenv("SHELL", path.toLocal8Bit()); }
+    ~ShellOfTheTest() { qputenv("SHELL", before); }
+};
+
+static QPushButton *button(const QString &text) {
+    for (QPushButton *b : g->window->findChildren<QPushButton *>())
+        if (b->text() == text)
+            return b;
+    return nullptr;
+}
+
+// Cancel stopped hdlc only, and the tool that hdlc had started went on. The
+// shell of this test stands for hdlc: it starts a process that writes to a
+// file until it is stopped.
+void GuiTests::cancelStopsTheProcessesOfATool() {
+    const QString alive = g->file(QStringLiteral("alive"));
+    QFile script(g->file(QStringLiteral("shell.sh")));
+    QVERIFY(script.open(QIODevice::WriteOnly));
+    // 100 turns at most, so that a test that fails leaves no process.
+    script.write(QStringLiteral("#!/bin/sh\n"
+                                "(i=0; while [ $i -lt 100 ]; do echo x >> '%1'; sleep 0.05; i=$((i+1)); done) &\n"
+                                "wait\n")
+                     .arg(alive)
+                     .toUtf8());
+    script.close();
+    QVERIFY(script.setPermissions(script.permissions() | QFileDevice::ExeOwner));
+    const ShellOfTheTest shell(script.fileName());
+
+    QAction *check = action(QStringLiteral("Check (elaborate)"));
+    QVERIFY(check);
+    check->trigger();
+    QTRY_VERIFY(content(alive).size() > 0);
+    QVERIFY(!check->isEnabled());
+    QPushButton *cancel = button(QStringLiteral("Cancel"));
+    QVERIFY(cancel && cancel->isEnabled());
+
+    cancel->click();
+    QTRY_VERIFY(check->isEnabled());
+    QVERIFY(!cancel->isEnabled());
+    const auto size = content(alive).size();
+    QTest::qWait(300);
+    QCOMPARE(content(alive).size(), size);
+}
+
+void GuiTests::toolThatDoesNotStartLeavesTheMenuOn() {
+    const ShellOfTheTest shell(g->file(QStringLiteral("no_such_shell")));
+    QAction *check = action(QStringLiteral("Check (elaborate)"));
+    QVERIFY(check);
+    check->trigger();
+    QTRY_VERIFY(check->isEnabled());
+    QVERIFY(!button(QStringLiteral("Cancel"))->isEnabled());
 }
 
 extern "C" int run_gui_tests() {
