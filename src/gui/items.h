@@ -665,11 +665,14 @@ class InstanceItem : public QGraphicsRectItem {
         if (event->button() == Qt::LeftButton
             && (event->modifiers() & Qt::ShiftModifier)) {
             setSelected(!isSelected());
+            m_dragged = false;
+            m_shift_click = true;
             event->accept();
             return;
         }
         if (event->button() == Qt::LeftButton) {
             m_dragged = false;
+            m_shift_click = false;
         }
         QGraphicsRectItem::mousePressEvent(event);
     }
@@ -689,16 +692,35 @@ class InstanceItem : public QGraphicsRectItem {
     }
 
     void mouseReleaseEvent(QGraphicsSceneMouseEvent *event) override {
-        QGraphicsRectItem::mouseReleaseEvent(event);
+        // The press of a Shift-click made the selection. The handler of Qt
+        // makes this block the only selected one, so it must not run.
+        const bool shift_click = m_shift_click && !m_dragged && event->button() == Qt::LeftButton;
+        if (!shift_click) {
+            QGraphicsRectItem::mouseReleaseEvent(event);
+        }
         if (event->button() != Qt::LeftButton) {
             return;
         }
         if (m_dragged) {
             commitDragPosition();
         } else {
-            m_state->set_selected_instance(m_name);
+            m_state->set_selected_instance(instanceAfterClick());
         }
         m_dragged = false;
+        m_shift_click = false;
+    }
+
+    // The instance that the editor and the Chip View show after a click on
+    // this block: this one, or another selected block when the click took
+    // this one out of the selection.
+    QString instanceAfterClick() const {
+        if (isSelected() || !scene())
+            return m_name;
+        for (QGraphicsItem *it : scene()->selectedItems()) {
+            if (auto *other = dynamic_cast<InstanceItem *>(it))
+                return other->instanceName();
+        }
+        return QString();
     }
 
     QVariant itemChange(GraphicsItemChange change, const QVariant &value) override;
@@ -709,6 +731,7 @@ class InstanceItem : public QGraphicsRectItem {
     QString m_name;
     QString m_module;
     bool m_dragged = false;
+    bool m_shift_click = false; // the press changed the selection with Shift
     std::vector<PortPinItem *> m_pins;
     QSet<QString> m_expanded_bundles;
     QHash<QString, PortPinItem *> m_port_anchor;

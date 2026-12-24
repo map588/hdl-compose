@@ -1561,6 +1561,43 @@ void GuiTests::textThatDoesNotParseComesBackWithItsBlock() {
     QVERIFY(!miniEditor()->toPlainText().contains(QStringLiteral("not a name")));
 }
 
+// A Shift-click adds a block to the selection or takes it out. The release
+// handler of Qt then made the block the only selected one.
+void GuiTests::shiftClickChangesTheSelectionOfBlocks() {
+    QVERIFY(g->view->placeModule(QStringLiteral("source"), QPointF(0, 0)));
+    QVERIFY(g->view->placeModule(QStringLiteral("sink"), QPointF(640, 0)));
+    settle();
+    g->view->zoomToFit();
+    InstanceItem *a = block(QStringLiteral("source_0"));
+    InstanceItem *b = block(QStringLiteral("sink_0"));
+    QVERIFY(a && b);
+    const auto click = [](InstanceItem *item, Qt::KeyboardModifiers modifiers) {
+        QTest::mouseClick(g->view->viewport(), Qt::LeftButton, modifiers, center(item));
+    };
+
+    click(a, {});
+    click(b, Qt::ShiftModifier);
+    QVERIFY(a->isSelected() && b->isSelected());
+    QCOMPARE(g->state->selected_instance(), QStringLiteral("sink_0"));
+
+    // `b` leaves the selection, and the editor goes to a block that stays.
+    click(b, Qt::ShiftModifier);
+    QVERIFY(a->isSelected() && !b->isSelected());
+    QCOMPARE(g->state->selected_instance(), QStringLiteral("source_0"));
+
+    // Ctrl-click (Cmd on macOS) does the same.
+    click(b, Qt::ControlModifier);
+    QVERIFY(a->isSelected() && b->isSelected());
+    click(b, Qt::ControlModifier);
+    QVERIFY(a->isSelected() && !b->isSelected());
+    QCOMPARE(g->state->selected_instance(), QStringLiteral("source_0"));
+
+    // A click with no key selects one block.
+    click(b, Qt::ShiftModifier);
+    click(a, {});
+    QVERIFY(a->isSelected() && !b->isSelected());
+}
+
 extern "C" int run_gui_tests() {
     // The platform is fixed here, so that no call of the tests can open a
     // window on the screen.

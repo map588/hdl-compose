@@ -46,4 +46,5 @@ class GuiTests : public QObject {
     void typedTextIsInTheDesignForSaveCloseAndUndo();
     void saveAsksAboutTextThatDoesNotParse();
     void textThatDoesNotParseComesBackWithItsBlock();
+    void shiftClickChangesTheSelectionOfBlocks();
 };
