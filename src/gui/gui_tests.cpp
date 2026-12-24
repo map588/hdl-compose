@@ -42,6 +42,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QFontMetrics>
 #include <QPlainTextEdit>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -55,6 +56,7 @@
 QMainWindow *hdlc_test_new_window();
 void hdlc_test_open_project(QMainWindow *window, const QString &path);
 void hdlc_test_keep_settings_in(const QString &dir);
+void hdlc_test_apply_theme();
 QStringList hdlc_test_editor_launch(const QString &command, const QString &terminal,
                                    const QString &source_path);
 
@@ -1596,6 +1598,27 @@ void GuiTests::shiftClickChangesTheSelectionOfBlocks() {
     click(b, Qt::ShiftModifier);
     click(a, {});
     QVERIFY(a->isSelected() && !b->isSelected());
+}
+
+// The font of the theme has priority over the font of a widget. The editor
+// showed its code in the proportional font of the theme.
+void GuiTests::codeShowsInAMonospacedFontWithTheTheme() {
+    const QString style = qApp->styleSheet();
+    const QPalette palette = QApplication::palette();
+    hdlc_test_apply_theme();
+    auto *editor = g->window->findChild<QPlainTextEdit *>();
+    QVERIFY(editor);
+    editor->ensurePolished();
+    const QFontMetrics code(editor->font());
+    const QFontMetrics text(g->view->font());
+    const int code_i = code.horizontalAdvance(QStringLiteral("iiii"));
+    const int code_w = code.horizontalAdvance(QStringLiteral("WWWW"));
+    const int text_i = text.horizontalAdvance(QStringLiteral("iiii"));
+    const int text_w = text.horizontalAdvance(QStringLiteral("WWWW"));
+    qApp->setStyleSheet(style);
+    QApplication::setPalette(palette);
+    QCOMPARE(code_i, code_w);
+    QVERIFY(text_i < text_w);
 }
 
 extern "C" int run_gui_tests() {

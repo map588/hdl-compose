@@ -47,4 +47,5 @@ class GuiTests : public QObject {
     void saveAsksAboutTextThatDoesNotParse();
     void textThatDoesNotParseComesBackWithItsBlock();
     void shiftClickChangesTheSelectionOfBlocks();
+    void codeShowsInAMonospacedFontWithTheTheme();
 };

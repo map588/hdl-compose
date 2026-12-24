@@ -137,6 +137,9 @@ void apply_material_dark_theme(QApplication &app) {
 
     app.setStyleSheet(QStringLiteral(
         "* { font-family: 'Inter', 'SF Pro Text', 'Segoe UI', sans-serif; }"
+        // A font of the style sheet has priority over setFont, so the widgets
+        // that show code need a rule of their own (see show_as_code).
+        "*[code=\"true\"] { font-family: 'Menlo', 'Consolas', 'DejaVu Sans Mono', monospace; }"
         "QMainWindow { background: #18191c; }"
         "QToolBar { background: #1c1e22; border: 0; padding: 4px; spacing: 4px; }"
         "QToolButton { background: transparent; color: #c8cad0; padding: 5px 10px; border-radius: 4px; }"
@@ -171,6 +174,11 @@ void apply_material_dark_theme(QApplication &app) {
         "QHeaderView::section { background: #1c1e22; color: #9aa0aa; padding: 4px;"
         " border: 0; border-right: 1px solid #2a2d32; border-bottom: 1px solid #2a2d32; }"
     ));
+}
+
+// Give a widget the monospaced font of the style sheet. The size stays.
+void show_as_code(QWidget *widget) {
+    widget->setProperty("code", true);
 }
 
 void show_state_error(QWidget *parent, AppState *state, const QString &title) {
@@ -924,6 +932,7 @@ class MainWindow : public QMainWindow {
             f.setStyleHint(QFont::Monospace);
             f.setFixedPitch(true);
             m_editor->setFont(f);
+            show_as_code(m_editor);
         }
 
         m_root_splitter->addWidget(sidebar_splitter);
@@ -2249,6 +2258,7 @@ class MainWindow : public QMainWindow {
         m_tool_output->setMaximumBlockCount(20000);
         QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
         m_tool_output->setFont(mono);
+        show_as_code(m_tool_output);
         auto *buttons = new QHBoxLayout();
         m_tool_cancel = new QPushButton(QStringLiteral("Cancel"), body);
         m_tool_cancel->setEnabled(false);
@@ -2374,6 +2384,7 @@ class MainWindow : public QMainWindow {
             m_chip_paths = new QComboBox(body);
             m_chip_hops = new QListWidget(body);
             m_chip_hops->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+            show_as_code(m_chip_hops);
             m_chip_hops->setMaximumHeight(170);
             connect(m_chip_paths, &QComboBox::currentIndexChanged, this, [this](int i) { showChipPath(i); });
             connect(m_chip_hops, &QListWidget::currentRowChanged, this,
@@ -2627,6 +2638,10 @@ void hdlc_test_open_project(QMainWindow *window, const QString &path) {
 
 void hdlc_test_keep_settings_in(const QString &dir) {
     keep_settings_in(dir);
+}
+
+void hdlc_test_apply_theme() {
+    apply_material_dark_theme(*qApp);
 }
 
 // The program and the arguments of the process that Goto Source starts.
