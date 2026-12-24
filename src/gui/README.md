@@ -226,6 +226,24 @@ C++ classes:
   the canvas again in place, only when no full rebuild came after the
   signal [`bridge.rs:rebuild_library_and_validate`,
   `bridge.rs:refresh_canvas`, `app.cpp:MainWindow` constructor].
+- The text of the instance editor goes into the design before each action
+  that uses the design: save, Generate HDL, the tool commands, close, open
+  and Undo. Text that the model refuses stays as a draft of its buffer
+  until a commit of that buffer passes or another design opens, and those
+  actions ask about it [`app.cpp:MainWindow::flushEditor`,
+  `app.cpp:MainWindow::leaveEditor`].
+- `project_loaded` also comes with undo, redo and a new top-level port. The
+  window keeps the open instance of the editor, the open port groups and the
+  places of the top-level ports then, and drops them only at an open
+  [`app.cpp:MainWindow::m_opening`, `canvas.h:CanvasLayer::rebuild`,
+  `canvas.h:CanvasLayer::restoreOpenBundles`].
+- A pin that leaves its block is deleted from the event loop, because the
+  change can come from the mouse handler of that pin
+  [`items.h:InstanceItem::relayoutPins`].
+- A tool run has a session of its own, and Cancel stops its process group:
+  `hdlc` and each tool that it started [`app.cpp:MainWindow::stopTool`].
+- A font of the style sheet has priority over `QWidget::setFont`. A widget
+  that shows code needs `show_as_code` [`app.cpp:show_as_code`].
 - Only a save of the user changes the design file. `autosave` writes the
   recovery file, `.<design file name>.autosave` next to the design, only
   when the design has changes that are not saved and the file does not
@@ -360,7 +378,11 @@ C++ classes:
   the Qt `offscreen` platform; no window comes on the screen. `GuiTests`
   sends clicks, drags and keys with Qt Test and answers each menu and
   message box from a timer. A run stops after 120 seconds at most.
-- The 25 tests of `GuiTests` cover: the settings file of the tests, a
+- The tests of `GuiTests` cover: the text of the instance editor (save,
+  close, Undo, text with an error), the Shift-click, the font of the editor,
+  Cancel of a tool run and a run that does not start, the life of a pin, the
+  sidebar and the open port groups at an edit, the places of the top-level
+  ports, the settings file of the tests, a
   wire from clicks on two pins, the view of the canvas (it stays at undo,
   Zoom to Fit puts the design in the middle, the design shows behind the
   question about a recovery file), undo
@@ -386,7 +408,7 @@ C++ classes:
   recovery file after a stop with `kill -9`, and on the canvas the drag of
   a block to the next column, a click, a wire from clicks on two pins, two
   pins that do not connect, and the Delete key for a wire and for a block.
-- The text editors, the start of a drag in the library list (the offscreen
-  platform has no drag session), the groups, the tool commands and the
-  Chip View have no test. Their code is compiled and
+- The top-level text editor, the start of a drag in the library list (the offscreen
+  platform has no drag session), the groups, the output of the tool
+  commands and the Chip View have no test. Their code is compiled and
   checked by reading.
