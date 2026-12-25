@@ -1925,8 +1925,7 @@ void GuiTests::trackpadMovesTheCanvasByTheDistanceOfTheFingers() {
     scroll(QPoint(0, 60), Qt::ControlModifier, Qt::ScrollMomentum);
     QCOMPARE(g->view->transform().m11(), zoom);
     scroll(QPoint(0, 60), Qt::ControlModifier, Qt::ScrollUpdate);
-    QVERIFY(g->view->transform().m11() > zoom);
-    QVERIFY(g->view->transform().m11() < zoom * 1.1);
+    QCOMPARE(g->view->transform().m11(), zoom * std::pow(kZoomStep, 60 * kTrackpadZoomSpeed / 120.0));
 }
 
 void GuiTests::eachSidebarHidesAndComesBack() {

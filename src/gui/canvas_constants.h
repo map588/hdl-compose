@@ -40,6 +40,9 @@ inline constexpr int kClickThresholdPx = 5;
 inline constexpr double kZoomMin = 0.2;
 inline constexpr double kZoomMax = 5.0;
 inline constexpr double kZoomStep = 1.15;
+// A step of a mouse wheel is 120 units. This is the units for each pixel of
+// a trackpad scroll that zooms.
+inline constexpr double kTrackpadZoomSpeed = 1.5;
 
 // --- Top-level ports ---
 inline constexpr int kTopPortSpacing = 44;

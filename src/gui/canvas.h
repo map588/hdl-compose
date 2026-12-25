@@ -248,7 +248,7 @@ class CanvasView : public QGraphicsView {
             // must not zoom.
             if (event->phase() == Qt::ScrollMomentum)
                 return;
-            const double delta = pixels.isNull() ? event->angleDelta().y() : pixels.y();
+            const double delta = pixels.isNull() ? event->angleDelta().y() : pixels.y() * kTrackpadZoomSpeed;
             if (delta != 0)
                 zoomBy(std::pow(kZoomStep, delta / 120.0));
         } else if (!pixels.isNull()) {
