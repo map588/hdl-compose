@@ -693,7 +693,10 @@ void PortPinItem::flashRed(int ms) {
 
 void PortPinItem::mousePressEvent(QGraphicsSceneMouseEvent *event) {
     if (event->button() == Qt::LeftButton && m_wire_tool) {
-        m_wire_tool->onPinPressed(this, event->scenePos());
+        if (event->modifiers() & Qt::AltModifier)
+            m_wire_tool->disconnectPin(m_key);
+        else
+            m_wire_tool->onPinPressed(this, event->scenePos());
         event->accept();
         return;
     }
@@ -868,7 +871,8 @@ void PortPinItem::contextMenuEvent(QGraphicsSceneContextMenuEvent *event) {
         if (m_direction == 0 /*In*/) {
             constAct = menu.addAction(QStringLiteral("Tie to constant..."));
         }
-        clearAct = menu.addAction(QStringLiteral("Clear connection"));
+        clearAct = menu.addAction(QStringLiteral("Disconnect from Net"));
+        clearAct->setEnabled(state->pin_is_connected(m_key));
     }
     QAction *chosen = menu.exec(event->screenPos());
     event->accept();
@@ -889,13 +893,16 @@ void PortPinItem::contextMenuEvent(QGraphicsSceneContextMenuEvent *event) {
     if (chosen == promoteAct) {
         QTimer::singleShot(0, [state, inst, port]() {
             QString resolved = state->promote_port_to_top(inst, port);
-            if (!resolved.isEmpty() && resolved != port)
+            if (resolved.isEmpty())
+                QToolTip::showText(QCursor::pos(), state->last_error());
+            else if (resolved != port)
                 QToolTip::showText(QCursor::pos(), QStringLiteral("Promoted as '%1'").arg(resolved));
         });
     } else if (chosen == ungroupAct) {
         QTimer::singleShot(0, [state, inst, port]() { state->remove_manual_bundle(inst, port); });
     } else if (chosen == clearAct) {
-        QTimer::singleShot(0, [state, inst, port]() { state->clear_port_map_entry(inst, port); });
+        const QString key = m_key;
+        QTimer::singleShot(0, [state, key]() { state->disconnect_pin(key); });
     } else if (chosen == sliceAct) {
         QTimer::singleShot(0, [state, inst, port, parent_w]() {
             prompt_connect_slice(parent_w, state, inst, port);
@@ -1060,6 +1067,17 @@ void InstanceItem::contextMenuEvent(QGraphicsSceneContextMenuEvent *event) {
             });
         }
     }
+}
+
+void TopPortItem::contextMenuEvent(QGraphicsSceneContextMenuEvent *event) {
+    event->accept();
+    if (!m_layer)
+        return;
+    QMenu menu;
+    QAction *disconnectAct = menu.addAction(QStringLiteral("Disconnect from Net"));
+    disconnectAct->setEnabled(m_layer->state()->pin_is_connected(m_key));
+    if (menu.exec(event->screenPos()) == disconnectAct && m_wire_tool)
+        m_wire_tool->disconnectPin(m_key);
 }
 
 void TopPortItem::paintIssueRing(QPainter *painter, const QPointF &center) {

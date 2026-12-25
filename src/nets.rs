@@ -76,6 +76,12 @@ impl Nets {
         net_bits(schematic, &low, reference)
     }
 
+    /// The lowest index of the type of the pin that a reference names.
+    #[cfg(feature = "gui")]
+    pub(crate) fn lowest_index_of(&self, r: &NetRef) -> i32 {
+        self.lows.get(&r.base()).copied().unwrap_or(0)
+    }
+
     /// Do two drivers of one net conflict? Each driver is on the bits of
     /// the net that `bits` gives, through each pin between it and the net.
     /// The drivers conflict when those bits overlap; disjoint slices of one

@@ -289,7 +289,12 @@ The window opens maximized with the canvas front and center.
   follows the pointer, and its wires show as straight lines. When you
   release it, the block goes to the nearest column, the blocks in its way
   make room, and the wires get their routes. Click a pin, then click
-  another pin to connect, or drag pin to pin. While a pin is armed (dashed
+  another pin to connect, or drag pin to pin. A connection joins the whole
+  nets of the two pins, and no pin loses its connection. Two nets that each
+  have a driver, or each have a top-level port, do not join: disconnect a
+  pin first. `Alt`+click (`Option`+click on macOS) a pin or a top-level port
+  to disconnect it, or right-click it and choose **Disconnect from Net**; the
+  other pins of the net stay connected. While a pin is armed (dashed
   cyan ring,
   crosshair cursor) you can also click any existing wire to join that net;
   clicking anything else cancels. Hold `Shift` and hover a pin or wire to

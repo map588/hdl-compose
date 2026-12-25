@@ -74,6 +74,9 @@ class WireTool {
     // wire's net (via any pin key on the net). No-op when not armed.
     void onWirePressed(const QString &net_pin_key);
 
+    // Take the pin off its net; the other pins of the net stay connected.
+    void disconnectPin(const QString &key);
+
     void cancel();
     void notifyPinDestroyed(PortPinItem *pin) {
         if (m_armed == pin)

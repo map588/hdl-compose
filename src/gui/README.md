@@ -73,7 +73,7 @@ Entry:
 - **Instance editor buffer:** `instance_buffer`, `check_instance_buffer`,
   `commit_instance_buffer`, `editor_rhs_candidates`,
   `editor_port_candidates`.
-- **Connections:** `connect_pins`, `set_port_map_entry`,
+- **Connections:** `connect_pins`, `disconnect_pin`, `pin_is_connected`, `set_port_map_entry`,
   `set_port_map_entry_slice`, `clear_port_map_entry`, `set_consumer_slice`,
   `clear_consumer_slice`, `consumer_slice`, `promote_port_to_top`,
   `remove_top_port`, `match_by_name`, `stale_connection_count`,
@@ -384,7 +384,8 @@ C++ classes:
   close, Undo, text with an error), the Shift-click, the font of the editor,
   Cancel of a tool run and a run that does not start, the life of a pin, the
   sidebar and the open port groups at an edit, the places of the top-level
-  ports, the settings file of the tests, a
+  ports, a connection between two nets and a pin that leaves its net, the
+  scroll of a trackpad, the two sidebars, the settings file of the tests, a
   wire from clicks on two pins, the view of the canvas (it stays at undo,
   Zoom to Fit puts the design in the middle, the design shows behind the
   question about a recovery file), undo

@@ -216,6 +216,14 @@ pub mod qobject {
         #[qinvokable]
         fn end_batch(self: Pin<&mut AppState>);
 
+        /// Take one pin (`inst.port` or `top:name`) off its net. The other
+        /// pins of the net stay connected.
+        #[qinvokable]
+        fn disconnect_pin(self: Pin<&mut AppState>, key: &QString) -> bool;
+
+        #[qinvokable]
+        fn pin_is_connected(self: &AppState, key: &QString) -> bool;
+
         #[qinvokable]
         fn set_port_map_entry(
             self: Pin<&mut AppState>,
@@ -2566,134 +2574,106 @@ impl qobject::AppState {
         if pa.is_top && pb.is_top {
             return refuse("cannot wire two top-level ports");
         }
-        if pa.is_top || pb.is_top {
-            let (top, pin) = if pa.is_top { (&pa, &pb) } else { (&pb, &pa) };
-            // A top-level input drives an input pin.
-            if top.direction == 0 && pin.direction == 0 {
-                return done(self.as_mut().drive_load(pin, &top.port), false);
+        let pin_ref = |p: &PinInfo| {
+            if p.is_top {
+                NetRef::TopPort(p.port.clone())
+            } else {
+                NetRef::InstancePort(p.instance.clone(), p.port.clone())
             }
-            let committed = self.as_mut().set_port_map_entry(
-                &QString::from(&pin.instance),
-                &QString::from(&pin.port),
-                &QString::from(&top.port),
-            );
-            return done(committed, false);
-        }
-
-        if pa.direction == 0 && pb.direction == 0 {
-            return self.connect_multi_load(&pa, &pb);
-        }
-
-        let can_drive = |d: i32| d == 1 || d == 2;
-        let (driver, load) = if can_drive(pa.direction) {
-            (&pa, &pb)
-        } else {
+        };
+        let both_inputs = !pa.is_top && !pb.is_top && pa.direction == 0 && pb.direction == 0;
+        let (load, driver) = if both_inputs {
+            // The pin that is not driven joins the net of the other pin.
+            let driven = |p: &PinInfo| {
+                let m = self.rust();
+                m.schematic.as_ref().is_some_and(|s| {
+                    crate::nets::resolve_nets(s, &m.library)
+                        .net_for(&pin_ref(p))
+                        .is_some_and(|net| !net.drivers.is_empty())
+                })
+            };
+            if driven(&pb) && !driven(&pa) {
+                (&pa, &pb)
+            } else {
+                (&pb, &pa)
+            }
+        } else if pa.is_top || (!pb.is_top && pa.direction != 0) {
             (&pb, &pa)
-        };
-        // A 1-bit vector driving a scalar gets an implicit [0] slice.
-        if driver.width == 1 && load.width == 0 && !driver.is_top {
-            let committed = self.as_mut().set_port_map_entry_slice(
-                &QString::from(&load.instance),
-                &QString::from(&load.port),
-                &QString::from(&driver.instance),
-                &QString::from(&driver.port),
-                0,
-                0,
-            );
-            return done(committed, false);
-        }
-        let rhs = if driver.is_top {
-            driver.port.clone()
         } else {
-            format!("{}.{}", driver.instance, driver.port)
+            (&pa, &pb)
         };
-        done(self.as_mut().drive_load(load, &rhs), false)
+        // Two inputs with no connection start a net. The wire tool then
+        // stays armed for more loads.
+        let has_entry = |p: &PinInfo| {
+            !self
+                .port_map_entry(&QString::from(&p.instance), &QString::from(&p.port))
+                .is_empty()
+        };
+        let sticky = both_inputs && !has_entry(&pa) && !has_entry(&pb);
+        // A 1-bit vector driving a scalar gets an implicit [0] slice.
+        let driver_ref = if driver.width == 1 && load.width == 0 && !driver.is_top {
+            NetRef::InstancePortSlice(
+                driver.instance.clone(),
+                driver.port.clone(),
+                SliceExpr::Bit(0),
+            )
+        } else {
+            pin_ref(driver)
+        };
+        let load_ref = pin_ref(load);
+        match self.as_mut().edit_connections(|s, library| {
+            crate::net_edit::join_nets(s, library, &load_ref, &driver_ref)
+        }) {
+            Ok(_) => done(true, sticky),
+            Err(e) => refuse(&e),
+        }
     }
 
-    /// Connect the pin `load` to the driver `rhs`. When `load` is on a net
-    /// with no driver (input pins that the user joined), each pin of that
-    /// net gets the driver, in one undo step. A change of `load` only
-    /// would leave the other pins on the net with no driver.
-    fn drive_load(mut self: Pin<&mut Self>, load: &PinInfo, rhs: &str) -> bool {
-        let pin = NetRef::InstancePort(load.instance.clone(), load.port.clone());
-        let mut pins = vec![pin.clone()];
-        {
-            let r = self.as_ref();
-            let m = r.rust();
-            if let Some(s) = m.schematic.as_ref() {
-                let nets = crate::nets::resolve_nets(s, &m.library);
-                // A top-level port is on a net through the entry of a pin,
-                // so a net with one stays as it is.
-                if let Some(net) = nets.net_for(&pin)
-                    && net.drivers.is_empty()
-                    && !net.has_top
-                {
-                    pins.extend(net.members.iter().filter(|member| **member != pin).cloned());
-                }
-            }
-        }
-        let rhs = QString::from(rhs);
-        self.as_mut().begin_batch();
-        let mut committed = true;
-        for member in &pins {
-            if let NetRef::InstancePort(instance, port) = member {
-                committed &= self.as_mut().set_port_map_entry(
-                    &QString::from(instance),
-                    &QString::from(port),
-                    &rhs,
-                );
-            }
-        }
-        self.as_mut().end_batch();
-        committed
+    /// Take one pin off its net, as one undo step. `key` is the key of an
+    /// instance pin or a top-level port. The other pins of the net stay
+    /// connected to each other. False when the pin has no connection.
+    pub fn disconnect_pin(mut self: Pin<&mut Self>, key: &QString) -> bool {
+        let Some(pin) = NetRef::from_key(&key.to_string()) else {
+            return false;
+        };
+        self.as_mut()
+            .edit_connections(|s, library| Ok(crate::net_edit::detach_pin(s, library, &pin)))
+            .unwrap_or(false)
     }
 
-    /// Input-to-input wiring: join two undriven (or differently-driven)
-    /// loads onto one net. If exactly one side is already driven, extend
-    /// that net. Creating a fresh self-named net returns sticky=true so the
-    /// wire tool stays armed for further fan-out.
-    fn connect_multi_load(
+    pub fn pin_is_connected(&self, key: &QString) -> bool {
+        let m = self.rust();
+        let (Some(s), Some(pin)) = (m.schematic.as_ref(), NetRef::from_key(&key.to_string()))
+        else {
+            return false;
+        };
+        // A constant is an entry, but it makes no net.
+        crate::nets::resolve_nets(s, &m.library)
+            .net_for(&pin)
+            .is_some()
+            || matches!(&pin, NetRef::InstancePort(i, p) if s
+                .get_instance(i)
+                .is_some_and(|i| matches!(i.port_map.get(p), Some(Some(_)))))
+    }
+
+    /// Change the connections of a copy of the design. The copy becomes the
+    /// design, as one undo step, when `edit` gives `Ok(true)`.
+    fn edit_connections(
         mut self: Pin<&mut Self>,
-        a: &PinInfo,
-        b: &PinInfo,
-    ) -> qobject::FfiConnectResult {
-        let a_rhs = self
-            .port_map_entry(&QString::from(&a.instance), &QString::from(&a.port))
-            .to_string();
-        let b_rhs = self
-            .port_map_entry(&QString::from(&b.instance), &QString::from(&b.port))
-            .to_string();
-        let a_driven = !a_rhs.is_empty();
-        let b_driven = !b_rhs.is_empty();
-
-        if a_driven != b_driven {
-            let (rhs, target) = if a_driven { (a_rhs, b) } else { (b_rhs, a) };
-            let committed = self.as_mut().set_port_map_entry(
-                &QString::from(&target.instance),
-                &QString::from(&target.port),
-                &QString::from(&rhs),
-            );
-            return done(committed, false);
-        }
-        if a_driven && b_driven && a_rhs == b_rhs {
-            return done(true, false); // already on the same net
-        }
-        // Root a fresh net at `a`'s own key and hang both pins on it.
-        // One batch = one undo step for the pair.
-        let rhs = format!("{}.{}", a.instance, a.port);
-        self.as_mut().begin_batch();
-        let ok_a = self.as_mut().set_port_map_entry(
-            &QString::from(&a.instance),
-            &QString::from(&a.port),
-            &QString::from(&rhs),
-        );
-        let ok_b = self.as_mut().set_port_map_entry(
-            &QString::from(&b.instance),
-            &QString::from(&b.port),
-            &QString::from(&rhs),
-        );
-        self.as_mut().end_batch();
-        done(ok_a && ok_b, ok_a && ok_b)
+        edit: impl FnOnce(&mut Schematic, &[ModuleDef]) -> Result<bool, String>,
+    ) -> Result<bool, String> {
+        let next = {
+            let m = self.rust();
+            let mut next = m.schematic.clone().ok_or("no design loaded")?;
+            if !edit(&mut next, &m.library)? {
+                return Ok(false);
+            }
+            next
+        };
+        self.as_mut().push_snapshot();
+        self.as_mut().rust_mut().get_mut().schematic = Some(next);
+        self.as_mut().finish_mutation(None);
+        Ok(true)
     }
 
     pub fn set_port_map_entry(
@@ -2912,17 +2892,12 @@ impl qobject::AppState {
                 return QString::default();
             }
         };
-        self.as_mut().push_snapshot();
 
-        // Phase 2: mutate.
-        {
-            let s = self
-                .as_mut()
-                .rust_mut()
-                .get_mut()
-                .schematic
-                .as_mut()
-                .expect("checked in phase 1");
+        // Phase 2: mutate a copy, as the join can refuse.
+        let promoted = {
+            let m = self.rust();
+            let mut next = m.schematic.clone().expect("checked in phase 1");
+            let s = &mut next;
             if need_create {
                 let mut new_port = port_def.clone();
                 new_port.name = resolved_name.clone();
@@ -2949,12 +2924,19 @@ impl qobject::AppState {
                     }
                 }
             }
-            // Finally set the promoted pin itself to the new top-port.
-            if let Err(e) = s.set_port_map_entry(&inst_s, port_s.clone(), Some(new_top)) {
-                self.as_mut().record_error(e.to_string());
+            // Finally join the promoted pin itself, with the pins that its own
+            // entry refers to, to the new top-port.
+            crate::net_edit::join_nets(s, &m.library, &old_net, &new_top).map(|_| next)
+        };
+        let promoted = match promoted {
+            Ok(schematic) => schematic,
+            Err(e) => {
+                self.as_mut().record_error(e);
                 return QString::default();
             }
-        }
+        };
+        self.as_mut().push_snapshot();
+        self.as_mut().rust_mut().get_mut().schematic = Some(promoted);
 
         self.as_mut().set_dirty(true);
         // Rebuild the wire cache BEFORE firing project_loaded — the canvas's
@@ -2983,24 +2965,13 @@ impl qobject::AppState {
         }
         self.as_mut().push_snapshot();
         {
-            let s = self
-                .as_mut()
-                .rust_mut()
-                .get_mut()
-                .schematic
-                .as_mut()
-                .expect("checked above");
+            let m = self.as_mut().rust_mut().get_mut();
+            let s = m.schematic.as_mut().expect("checked above");
+            // The pins that the port connected stay on one net.
+            let target = NetRef::TopPort(name_s.clone());
+            crate::net_edit::detach_pin(s, &m.library, &target);
             s.top_ports.retain(|p| p.name != name_s);
             s.top_port_positions.remove(&name_s);
-            // Disconnect any port_map entry that referenced this top port.
-            let target = NetRef::TopPort(name_s.clone());
-            for inst in s.instances.iter_mut() {
-                for entry in inst.port_map.values_mut() {
-                    if entry.as_ref().is_some_and(|net| net.base() == target) {
-                        *entry = None;
-                    }
-                }
-            }
         }
         self.as_mut().set_dirty(true);
         self.as_mut().rebuild_library_and_validate();

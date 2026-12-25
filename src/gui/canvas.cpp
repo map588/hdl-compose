@@ -13,6 +13,7 @@
 #include <QPen>
 #include <QStringList>
 #include <QStringLiteral>
+#include <QTimer>
 #include <QToolTip>
 #include <cmath>
 
@@ -99,6 +100,12 @@ void WireItem::hoverLeaveEvent(QGraphicsSceneHoverEvent *) {
 // --- TopPortItem drag (needs full CanvasLayer type) -------------------------
 
 void TopPortItem::mousePressEvent(QGraphicsSceneMouseEvent *event) {
+    m_pressed = false;
+    if (event->button() == Qt::LeftButton && (event->modifiers() & Qt::AltModifier) && m_wire_tool) {
+        m_wire_tool->disconnectPin(key());
+        event->accept();
+        return;
+    }
     // Shift/Ctrl/Cmd + click toggles this port in the selection (append or
     // remove) instead of arming a wire — the plain click is taken by wiring,
     // so modifier-click is how to multi-select for Delete / group drags.
@@ -109,6 +116,7 @@ void TopPortItem::mousePressEvent(QGraphicsSceneMouseEvent *event) {
         return;
     }
     if (event->button() == Qt::LeftButton) {
+        m_pressed = true;
         m_press_scene = event->scenePos();
         m_start_y = pos().y();
         m_moved = false;
@@ -130,7 +138,7 @@ void TopPortItem::mousePressEvent(QGraphicsSceneMouseEvent *event) {
 }
 
 void TopPortItem::mouseMoveEvent(QGraphicsSceneMouseEvent *event) {
-    if ((event->buttons() & Qt::LeftButton) && m_layer) {
+    if ((event->buttons() & Qt::LeftButton) && m_layer && m_pressed) {
         if (!m_moved && (event->scenePos() - m_press_scene).manhattanLength() >= kClickThresholdPx)
             m_moved = true;
         if (m_moved) {
@@ -159,10 +167,11 @@ void TopPortItem::mouseReleaseEvent(QGraphicsSceneMouseEvent *event) {
                     moved << entry.first;
                 m_layer->placeTopPorts(moved);
             }
-        } else if (m_wire_tool) {
+        } else if (m_wire_tool && m_pressed) {
             // No drag: treat as a click — arm/commit a wire like a normal pin.
             m_wire_tool->onPinPressed(this, event->scenePos());
         }
+        m_pressed = false;
         m_drag_group.clear();
         event->accept();
         return;
@@ -186,6 +195,13 @@ bool WireTool::tryCommit(PortPinItem *src, PortPinItem *dst) {
     }
     m_sticky_after_commit = r.sticky;
     return true;
+}
+
+void WireTool::disconnectPin(const QString &key) {
+    cancel();
+    // The change can delete the pin, so it waits for the end of the event
+    // handler of the pin.
+    QTimer::singleShot(0, m_state, [state = m_state, key]() { state->disconnect_pin(key); });
 }
 
 void WireTool::cancel() {

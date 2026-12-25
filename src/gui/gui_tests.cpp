@@ -1834,6 +1834,123 @@ void GuiTests::placeOfATopLevelPortStaysInItsDesign() {
     QVERIFY(!g->state->getDirty());
 }
 
+// A pin has one entry for its connection. A second connection of the pin
+// wrote over the first one, so the pin left its net and took other pins with
+// it. Now the two nets become one. Alt-click takes off one pin only.
+void GuiTests::connectionJoinsTheNetsAndAltClickTakesOnePinOff() {
+    QVERIFY(g->view->placeModule(QStringLiteral("source"), QPointF(0, 0)));
+    QVERIFY(g->view->placeModule(QStringLiteral("sink"), QPointF(640, 0)));
+    QVERIFY(g->view->placeModule(QStringLiteral("sink"), QPointF(640, 400)));
+    QVERIFY(!g->state->promote_port_to_top(QStringLiteral("source_0"), QStringLiteral("q")).isEmpty());
+    settle();
+    g->view->zoomToFit();
+    const auto click = [](const char *inst, const char *port, Qt::KeyboardModifiers modifiers = {}) {
+        PortPinItem *p = pin(QString::fromLatin1(inst), QString::fromLatin1(port));
+        QTest::mouseClick(g->view->viewport(), Qt::LeftButton, modifiers, tip(p));
+        settle();
+    };
+    const auto pinsOnTheNet = []() {
+        int count = 0;
+        const QString net = g->state->wire_count() > 0 ? g->state->wire_net(0) : QString();
+        for (int i = 0; i < g->state->wire_count(); ++i)
+            count += g->state->wire_net(i) == net ? 1 : 0;
+        return count + 1; // one wire for each pin after the first
+    };
+
+    // The output has the top-level port `q`, and then a load.
+    click("source_0", "q");
+    click("sink_0", "d");
+    QCOMPARE(pinsOnTheNet(), 3);
+    // Two loads that are joined, and then one of them to a pin on the net.
+    click("sink_1", "d");
+    click("sink_1", "e");
+    QTest::keyClick(g->view->viewport(), Qt::Key_Escape);
+    click("sink_1", "e");
+    click("sink_0", "d");
+    QCOMPARE(pinsOnTheNet(), 5);
+    QCOMPARE(g->state->wire_count(), 4);
+    QCOMPARE(g->state->validation_error_count(), 0);
+
+    // The output is the pin that holds the net together.
+    click("source_0", "q", Qt::AltModifier);
+    QVERIFY(!g->state->pin_is_connected(QStringLiteral("source_0.q")));
+    QCOMPARE(pinsOnTheNet(), 4);
+    QVERIFY(g->state->undo());
+    settle();
+    QCOMPARE(pinsOnTheNet(), 5);
+
+    // The menu does the same, and so does Alt-click on a top-level port.
+    int chosen = 0;
+    chooseFromNextMenu(QStringLiteral("Disconnect from Net"), &chosen);
+    const QPoint at = tip(pin(QStringLiteral("sink_0"), QStringLiteral("d")));
+    QContextMenuEvent menu(QContextMenuEvent::Mouse, at, g->view->viewport()->mapToGlobal(at));
+    QApplication::sendEvent(g->view->viewport(), &menu);
+    QTRY_VERIFY(!g->state->pin_is_connected(QStringLiteral("sink_0.d")));
+    QCOMPARE(chosen, 1);
+    QCOMPARE(pinsOnTheNet(), 4);
+
+    TopPortItem *top = nullptr;
+    for (QGraphicsItem *item : g->view->scene()->items())
+        if (auto *port = dynamic_cast<TopPortItem *>(item))
+            top = port;
+    QVERIFY(top);
+    // Shift-click selects the port. The release does not start a wire.
+    const QPoint port = onCanvas(top->tipScenePos());
+    QTest::mouseClick(g->view->viewport(), Qt::LeftButton, Qt::ShiftModifier, port);
+    QVERIFY(top->isSelected());
+    QVERIFY(!top->armedState());
+    QTest::mouseClick(g->view->viewport(), Qt::LeftButton, Qt::AltModifier, port);
+    settle();
+    QVERIFY(!g->state->pin_is_connected(QStringLiteral("top:q")));
+    QCOMPARE(pinsOnTheNet(), 3);
+}
+
+// A trackpad sends the distance of the fingers in pixels. The view took it
+// as steps of a mouse wheel, and the canvas went about three times as far.
+void GuiTests::trackpadMovesTheCanvasByTheDistanceOfTheFingers() {
+    QWidget *viewport = g->view->viewport();
+    const auto scroll = [viewport](QPoint pixels, Qt::KeyboardModifiers modifiers, Qt::ScrollPhase phase) {
+        const QPoint at = viewport->rect().center();
+        QWheelEvent event(at, viewport->mapToGlobal(at), pixels, pixels * 2, Qt::NoButton, modifiers, phase,
+                          false);
+        QApplication::sendEvent(viewport, &event);
+    };
+    const QPoint before(g->view->horizontalScrollBar()->value(), g->view->verticalScrollBar()->value());
+    scroll(QPoint(30, -60), {}, Qt::ScrollUpdate);
+    QCOMPARE(QPoint(g->view->horizontalScrollBar()->value(), g->view->verticalScrollBar()->value()),
+             before + QPoint(-30, 60));
+
+    // The scroll after the fingers left the trackpad does not zoom.
+    const qreal zoom = g->view->transform().m11();
+    scroll(QPoint(0, 60), Qt::ControlModifier, Qt::ScrollMomentum);
+    QCOMPARE(g->view->transform().m11(), zoom);
+    scroll(QPoint(0, 60), Qt::ControlModifier, Qt::ScrollUpdate);
+    QVERIFY(g->view->transform().m11() > zoom);
+    QVERIFY(g->view->transform().m11() < zoom * 1.1);
+}
+
+void GuiTests::eachSidebarHidesAndComesBack() {
+    auto *sidebar = g->window->findChild<QWidget *>(QStringLiteral("sidebar"));
+    QVERIFY(sidebar && sidebar->isVisible());
+    const int width = sidebar->width();
+    const int canvas = g->view->width();
+    QAction *toggle = action(QStringLiteral("Sidebar"));
+    toggle->trigger();
+    settle();
+    QVERIFY(!sidebar->isVisible());
+    QVERIFY(g->view->width() > canvas);
+    // The editor on the right does not bring the left sidebar back.
+    QAction *editor = action(QStringLiteral("Editor"));
+    editor->trigger();
+    settle();
+    QVERIFY(!sidebar->isVisible());
+    editor->trigger();
+    toggle->trigger();
+    settle();
+    QVERIFY(sidebar->isVisible());
+    QVERIFY(sidebar->width() >= std::min(width, 200));
+}
+
 extern "C" int run_gui_tests() {
     // The platform is fixed here, so that no call of the tests can open a
     // window on the screen.

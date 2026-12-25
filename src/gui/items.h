@@ -785,7 +785,7 @@ class TopPortItem : public PortPinItem {
         return p;
     }
 
-    void contextMenuEvent(QGraphicsSceneContextMenuEvent *event) override { event->accept(); }
+    void contextMenuEvent(QGraphicsSceneContextMenuEvent *event) override;
 
     void paint(QPainter *painter, const QStyleOptionGraphicsItem *option, QWidget *) override {
         painter->setRenderHint(QPainter::Antialiasing);
@@ -883,6 +883,7 @@ class TopPortItem : public PortPinItem {
     QPointF m_press_scene;
     qreal m_start_y = 0;
     bool m_moved = false;
+    bool m_pressed = false; // a press that the release makes a click of
     // Other selected top ports riding along in a group drag: (port, start Y).
     QVector<QPair<TopPortItem *, qreal>> m_drag_group;
 };

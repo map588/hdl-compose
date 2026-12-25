@@ -6,6 +6,8 @@ pub mod gates;
 pub mod groups;
 #[cfg(feature = "gui")]
 pub mod gui;
+#[cfg(feature = "gui")]
+mod net_edit;
 pub mod netcheck;
 pub mod nets;
 pub mod project;

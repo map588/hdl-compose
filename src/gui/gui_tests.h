@@ -55,4 +55,7 @@ class GuiTests : public QObject {
     void sidebarKeepsItsFoldedRowsAndItsPlace();
     void undoKeepsAnOpenPortGroupAndTheEditor();
     void placeOfATopLevelPortStaysInItsDesign();
+    void connectionJoinsTheNetsAndAltClickTakesOnePinOff();
+    void trackpadMovesTheCanvasByTheDistanceOfTheFingers();
+    void eachSidebarHidesAndComesBack();
 };
