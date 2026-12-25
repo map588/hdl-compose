@@ -257,6 +257,8 @@ The window opens maximized with the canvas front and center.
   module library. Drag a module from the library onto the canvas to add an
   instance, or double-click it. **File > Add HDL Folder** adds every HDL
   source below a directory.
+  `Ctrl+B` hides or shows this sidebar, and `Ctrl+\` the editor on the
+  right. The toolbar and the **View** menu have the same two entries.
 - **Logic gates:** the menu **Logic** has the built-in gates AND, OR, XOR,
   NOT, NAND, NOR and XNOR in two groups. A gate of **Basic Logic** has
   ports of one bit. A gate of **Vector Logic** does the operation on each

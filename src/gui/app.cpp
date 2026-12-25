@@ -862,6 +862,8 @@ class MainWindow : public QMainWindow {
 
         // Sidebar: instance tree over module library.
         auto *sidebar_splitter = new QSplitter(Qt::Vertical, m_root_splitter);
+        sidebar_splitter->setObjectName(QStringLiteral("sidebar"));
+        m_sidebar = sidebar_splitter;
         m_tree_model = new QStandardItemModel(this);
         m_tree_view = new QTreeView(sidebar_splitter);
         m_tree_view->setModel(m_tree_model);
@@ -1083,15 +1085,38 @@ class MainWindow : public QMainWindow {
         fileToolbar->addSeparator();
         fileToolbar->addAction(optimizeAct);
 
+        // Toggle the left sidebar. A sidebar that was dragged to nothing
+        // comes back at its default width.
+        m_show_sidebar_act = new QAction(QStringLiteral("Sidebar"), this);
+        m_show_sidebar_act->setCheckable(true);
+        m_show_sidebar_act->setChecked(true);
+        m_show_sidebar_act->setToolTip(QStringLiteral("Show/hide the left sidebar (%1)")
+                                           .arg(QKeySequence(Qt::CTRL | Qt::Key_B).toString(QKeySequence::NativeText)));
+        m_show_sidebar_act->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_B));
+        connect(m_show_sidebar_act, &QAction::toggled, this, [this](bool on) {
+            m_sidebar->setVisible(on);
+            QList<int> sizes = m_root_splitter->sizes();
+            if (on && sizes[0] == 0) {
+                sizes[0] = 250;
+                sizes[1] -= 250;
+                m_root_splitter->setSizes(sizes);
+            }
+        });
+
         // Toggle the editor panel (starts hidden); showing also restores a
         // sane width if the user previously dragged it narrow.
         auto *showEditorAct = new QAction(QStringLiteral("Editor"), this);
         m_show_editor_act = showEditorAct;
         showEditorAct->setCheckable(true);
-        showEditorAct->setToolTip(QStringLiteral("Show/hide the mini-editor panel."));
+        showEditorAct->setToolTip(QStringLiteral("Show/hide the editor on the right (%1)")
+                                      .arg(QKeySequence(QStringLiteral("Ctrl+\\")).toString(QKeySequence::NativeText)));
         showEditorAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+\\")));
         fileToolbar->addSeparator();
+        fileToolbar->addAction(m_show_sidebar_act);
         fileToolbar->addAction(showEditorAct);
+        viewMenu->addSeparator();
+        viewMenu->addAction(m_show_sidebar_act);
+        viewMenu->addAction(showEditorAct);
 
         connect(newAct, &QAction::triggered, this, &MainWindow::onNewProject);
         connect(openAct, &QAction::triggered, this, &MainWindow::onOpenProject);
@@ -1610,6 +1635,7 @@ class MainWindow : public QMainWindow {
         settings.setValue(QStringLiteral("window/geometry"), saveGeometry());
         settings.setValue(QStringLiteral("window/splitter"), m_root_splitter->saveState());
         settings.setValue(QStringLiteral("window/editor_visible"), m_show_editor_act->isChecked());
+        settings.setValue(QStringLiteral("window/sidebar_visible"), m_show_sidebar_act->isChecked());
     }
 
     void restoreWindowState() {
@@ -1623,6 +1649,7 @@ class MainWindow : public QMainWindow {
         if (!splitter.isEmpty()) {
             m_root_splitter->restoreState(splitter);
         }
+        m_show_sidebar_act->setChecked(settings.value(QStringLiteral("window/sidebar_visible"), true).toBool());
     }
 
     // --- Reactive helpers ---------------------------------------------------
@@ -2291,6 +2318,7 @@ class MainWindow : public QMainWindow {
             "Ctrl+Return or focus-out commits. Tab accepts a completion.<br>"
             "\"Top Level\" button edits the top entity's ports and generics.<br><br>"
             "<b>Sidebar</b><br>"
+            "Ctrl+B hides or shows the left sidebar, Ctrl+\\ the editor.<br>"
             "Drag a library module onto the canvas to place it, or double-click it.<br>"
             "Double-click an instance to open its source (File &rarr; Preferences sets the editor)."));
         box.exec();
@@ -2669,6 +2697,7 @@ class MainWindow : public QMainWindow {
     QMenu *m_recent_menu = nullptr;
     std::unique_ptr<CanvasLayer> m_canvas_layer;
     QWidget *m_editor_panel = nullptr;
+    QWidget *m_sidebar = nullptr;
     QPushButton *m_editor_top_level_btn = nullptr;
     QPlainTextEdit *m_editor = nullptr;
     MiniEditorHighlighter *m_highlighter = nullptr;
@@ -2680,6 +2709,7 @@ class MainWindow : public QMainWindow {
     QAction *m_undo_act = nullptr;
     QAction *m_redo_act = nullptr;
     QAction *m_show_editor_act = nullptr;
+    QAction *m_show_sidebar_act = nullptr;
     QPushButton *m_issues_btn = nullptr;
     bool m_has_stored_geometry = false;
 
