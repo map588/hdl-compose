@@ -234,16 +234,23 @@ class CanvasView : public QGraphicsView {
         QGraphicsView::focusOutEvent(event);
     }
 
+    // A trackpad gives the distance in pixels. The canvas then moves by that
+    // distance, with the fingers. The scroll bars would make a step of a
+    // mouse wheel from it, which is about three times as far.
     void wheelEvent(QWheelEvent *event) override {
+        const QPoint pixels = event->pixelDelta();
         if (event->modifiers() & Qt::ControlModifier) {
-            double delta = event->angleDelta().y();
-            if (delta == 0)
-                delta = event->pixelDelta().y() * 4.0;
-            if (delta == 0) {
-                event->accept();
+            event->accept();
+            // The scroll that goes on after the fingers left the trackpad
+            // must not zoom.
+            if (event->phase() == Qt::ScrollMomentum)
                 return;
-            }
-            zoomBy(std::pow(kZoomStep, delta / 120.0));
+            const double delta = pixels.isNull() ? event->angleDelta().y() : pixels.y();
+            if (delta != 0)
+                zoomBy(std::pow(kZoomStep, delta / 120.0));
+        } else if (!pixels.isNull()) {
+            horizontalScrollBar()->setValue(horizontalScrollBar()->value() - pixels.x());
+            verticalScrollBar()->setValue(verticalScrollBar()->value() - pixels.y());
             event->accept();
         } else {
             QGraphicsView::wheelEvent(event);
